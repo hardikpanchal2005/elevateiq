@@ -11,6 +11,7 @@ from backend.app.models import User  # noqa: F401
 from backend.app.models.base import Base
 from backend.app.routes.auth import limiter, router as auth_router
 from backend.app.routes.health import router as health_router
+from backend.app.routes.projects import router as projects_router
 
 
 @asynccontextmanager
@@ -28,3 +29,4 @@ app.add_middleware(TrustedOriginMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(health_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
+app.include_router(projects_router, prefix="/api")
