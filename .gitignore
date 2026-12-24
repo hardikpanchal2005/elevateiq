@@ -29,3 +29,7 @@ backend/storage/
 
 # Generated reports
 *.pdf
+
+
+# Unnecessary files
+run.txt
