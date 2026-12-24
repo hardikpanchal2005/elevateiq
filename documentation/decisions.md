@@ -17,3 +17,7 @@ All phases are in scope, including AI features and Render deployment. Keep the i
 | Frontend tests | Vitest | Works naturally with Vite and supports fast component and unit tests. | Jest: adds a separate configuration path where Vite-native tooling is available. |
 | Browser tests | Playwright | Exercises complete homeowner workflows in a real browser. | A paid browser-testing platform: unnecessary for local browser automation. |
 | Deployment | Render free tier | Keeps deployment in scope while allowing a no-cost initial deployment. | A paid hosting tier: violates the zero-cost constraint. Render free storage is temporary; durable uploads and generated files must not be assumed to survive restarts or redeployments. |
+
+## FLUX image trial outcome
+
+The first invocation used the example image path literally, and Pillow raised `FileNotFoundError` before any Cloudflare request. No image was generated or saved; rerun with an existing image path to complete the model trial.
