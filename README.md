@@ -5,3 +5,23 @@ ElevateIQ helps homeowners preview exterior redesigns: upload a house photo, mar
 The planned stack and project rules are in [`.github/copilot-instructions.md`](.github/copilot-instructions.md); technology decisions are in [`documentation/decisions.md`](documentation/decisions.md).
 
 Backend environment variable names are listed in [`backend/.env.example`](backend/.env.example). Do not put real credentials in that file.
+
+## Run locally
+
+Start the API from the repository root:
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --port 8000
+```
+
+In another terminal, start the frontend:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open the URL printed by Vite (usually `http://localhost:5173`). The frontend proxies `/api` requests to `http://localhost:8000`.
+
+Run frontend tests and a production build from `frontend/` with `npm test` and `npm run build`.
