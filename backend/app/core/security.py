@@ -1,5 +1,48 @@
+from urllib.parse import urlsplit
+
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+
+from backend.app.core.config import get_settings
+
+
+class TrustedOriginMiddleware(BaseHTTPMiddleware):
+    async def dispatch(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+            if origin and not self._is_trusted(origin, request):
+                return JSONResponse(
+                    {"detail": "Untrusted Origin"},
+                    status_code=403,
+                )
+        return await call_next(request)
+
+    @staticmethod
+    def _is_trusted(origin: str, request: Request) -> bool:
+        origin_parts = urlsplit(origin)
+        if (
+            origin_parts.scheme not in {"http", "https"}
+            or not origin_parts.netloc
+            or origin_parts.username
+            or origin_parts.password
+            or origin_parts.path not in {"", "/"}
+            or origin_parts.query
+            or origin_parts.fragment
+        ):
+            return False
+        candidate = (
+            f"{origin_parts.scheme}://{origin_parts.netloc}".casefold().rstrip("/")
+        )
+        settings = get_settings()
+        trusted = {settings.vite_dev_origin.casefold().rstrip("/")}
+        request_origin = (
+            f"{request.url.scheme}://{request.url.netloc}".casefold().rstrip("/")
+        )
+        trusted.add(request_origin)
+        return candidate in trusted
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

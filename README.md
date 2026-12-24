@@ -6,6 +6,8 @@ The planned stack and project rules are in [`.github/copilot-instructions.md`](.
 
 Backend environment variable names are listed in [`backend/.env.example`](backend/.env.example). Do not put real credentials in that file.
 
+Set `SECRET_KEY` in `backend/.env` to a randomly generated value of at least 32 characters before starting the API. For example, generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Set `ENVIRONMENT=production` to enable secure authentication cookies, and configure `VITE_DEV_ORIGIN` to the frontend's development origin when it differs from the default.
+
 ## Run locally
 
 Start the API from the repository root:
