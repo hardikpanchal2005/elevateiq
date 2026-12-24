@@ -1,6 +1,18 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
-import axios from "axios";
+import {
+  BrowserRouter,
+  Link,
+  Navigate,
+  Route,
+  Routes,
+} from "react-router-dom";
+import api from "./api.js";
+import { AuthProvider } from "./auth/AuthContext.jsx";
+import ProtectedRoute from "./components/ProtectedRoute.jsx";
+import AuthPage from "./pages/AuthPage.jsx";
+import DashboardPage from "./pages/DashboardPage.jsx";
+import LogoutPage from "./pages/LogoutPage.jsx";
+import ProjectPage from "./pages/ProjectPage.jsx";
 
 function HomePage() {
   const [backendStatus, setBackendStatus] = useState("checking");
@@ -8,7 +20,7 @@ function HomePage() {
   useEffect(() => {
     let isMounted = true;
 
-    axios
+    api
       .get("/api/health")
       .then(({ data }) => {
         if (isMounted) {
@@ -36,7 +48,7 @@ function HomePage() {
     <main className="min-h-screen overflow-hidden bg-[#f7f8f5] text-slate-900">
       <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col px-5 sm:px-8 lg:px-12">
         <header className="flex items-center justify-between border-b border-slate-200/80 py-5">
-          <a className="flex items-center gap-3" href="/" aria-label="ElevateIQ home">
+          <Link className="flex items-center gap-3" to="/" aria-label="ElevateIQ home">
             <span className="flex size-10 items-center justify-center rounded-xl bg-emerald-950 text-white">
               <svg
                 aria-hidden="true"
@@ -54,26 +66,40 @@ function HomePage() {
               </svg>
             </span>
             <span className="text-lg font-semibold tracking-tight">ElevateIQ</span>
-          </a>
+          </Link>
 
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-sm"
-          >
-            <span
-              aria-hidden="true"
-              className={`size-2 rounded-full ${
-                backendStatus === "online"
-                  ? "bg-emerald-500"
-                  : backendStatus === "offline"
-                    ? "bg-rose-500"
-                    : "animate-pulse bg-amber-400"
-              }`}
-            />
-            <span className="text-slate-600">
-              Backend status: <span className="font-medium text-slate-900">{statusLabel}</span>
-            </span>
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-sm"
+            >
+              <span
+                aria-hidden="true"
+                className={`size-2 rounded-full ${
+                  backendStatus === "online"
+                    ? "bg-emerald-500"
+                    : backendStatus === "offline"
+                      ? "bg-rose-500"
+                      : "animate-pulse bg-amber-400"
+                }`}
+              />
+              <span className="text-slate-600">
+                Backend status: <span className="font-medium text-slate-900">{statusLabel}</span>
+              </span>
+            </div>
+            <Link
+              to="/login"
+              className="rounded-lg px-3 py-2 text-sm font-medium text-emerald-950 hover:bg-emerald-50"
+            >
+              Sign in
+            </Link>
+            <Link
+              to="/register"
+              className="rounded-lg bg-emerald-950 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-900"
+            >
+              Create account
+            </Link>
           </div>
         </header>
 
@@ -102,6 +128,20 @@ function HomePage() {
               <span className="rounded-full border border-slate-200 bg-white px-4 py-2.5">
                 Share a clear estimate
               </span>
+            </div>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Link
+                to="/register"
+                className="rounded-xl bg-emerald-950 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900"
+              >
+                Start a project
+              </Link>
+              <Link
+                to="/login"
+                className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                Sign in
+              </Link>
             </div>
           </div>
 
@@ -171,10 +211,32 @@ function HomePage() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-      </Routes>
-    </BrowserRouter>
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/register" element={<AuthPage mode="register" />} />
+          <Route path="/login" element={<AuthPage mode="login" />} />
+          <Route path="/logout" element={<LogoutPage />} />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/:projectId"
+            element={
+              <ProtectedRoute>
+                <ProjectPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
