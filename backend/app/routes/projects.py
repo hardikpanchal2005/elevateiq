@@ -1,14 +1,32 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.routes.auth import current_user
+from backend.app.schemas.image import ProjectImageResponse
 from backend.app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
+from backend.app.services.images import (
+    ImageTooLargeError,
+    InvalidImageError,
+    MAX_UPLOAD_BYTES,
+    get_project_image_media_type,
+    get_project_image_path,
+    save_project_image,
+)
 from backend.app.services.projects import (
     InvalidStoredPathError,
     create_project,
@@ -102,3 +120,63 @@ def remove_project(
             detail="Project file could not be deleted.",
         ) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{project_id}/image",
+    response_model=ProjectImageResponse,
+)
+async def upload_project_image(
+    project_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+    file: UploadFile = File(...),
+) -> ProjectImageResponse:
+    project = owned_project_or_404(db, project_id, user.id)
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Image files must be 10 MB or smaller.",
+        )
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    try:
+        image = save_project_image(db, project, content)
+    except ImageTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+    except InvalidImageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The uploaded image could not be stored.",
+        ) from exc
+    return ProjectImageResponse(
+        width=image.width,
+        height=image.height,
+        warnings=image.warnings,
+    )
+
+
+@router.get("/{project_id}/image")
+def get_project_image(
+    project_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> FileResponse:
+    project = owned_project_or_404(db, project_id, user.id)
+    image_path = get_project_image_path(project)
+    if image_path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project image not found",
+        )
+    return FileResponse(
+        image_path,
+        media_type=get_project_image_media_type(image_path),
+    )

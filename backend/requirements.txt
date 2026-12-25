@@ -5,8 +5,10 @@ PyJWT==2.10.1
 pydantic==2.11.3
 pydantic-settings==2.8.1
 Pillow==11.1.0
+opencv-python-headless==4.11.0.86
 pwdlib[argon2]==0.2.1
 python-dotenv==1.0.1
+python-multipart==0.0.20
 pytest==8.3.5
 slowapi==0.1.9
 SQLAlchemy==2.0.40
