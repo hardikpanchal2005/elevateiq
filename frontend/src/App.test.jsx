@@ -13,6 +13,53 @@ vi.mock("axios", () => ({
   },
 }));
 
+vi.mock("react-konva", async () => {
+  const React = await import("react");
+  const Stage = ({ children, onMouseDown, width, height }) =>
+    React.createElement(
+      "div",
+      {
+        "data-testid": "region-canvas",
+        "data-width": width,
+        "data-height": height,
+        onClick: (event) => {
+          if (event.target !== event.currentTarget) {
+            return;
+          }
+          const stage = {
+            getStage: () => stage,
+            getPointerPosition: () => ({
+              x: event.clientX,
+              y: event.clientY,
+            }),
+          };
+          onMouseDown({ target: stage });
+        },
+      },
+      children,
+    );
+  const Layer = ({ children }) => React.createElement("div", null, children);
+  const Line = () => React.createElement("div", { "aria-hidden": true });
+  const Circle = ({ x, y, onDragEnd, pointIndex }) =>
+    React.createElement(
+      "button",
+      {
+        type: "button",
+        "aria-label": `Drag vertex ${pointIndex + 1}`,
+        onClick: () =>
+          onDragEnd({
+            target: {
+              x: () => x + 10,
+              y: () => y + 10,
+            },
+          }),
+      },
+      `Vertex ${pointIndex + 1}`,
+    );
+  const Image = () => React.createElement("div", { "aria-hidden": true });
+  return { Stage, Layer, Line, Circle, Image };
+});
+
 const user = { id: "user-1", email: "owner@example.com" };
 const project = {
   id: "project-1",
@@ -24,6 +71,7 @@ const project = {
 };
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
+const originalImage = window.Image;
 
 function setAnonymous() {
   axios.get.mockImplementation((url) => {
@@ -75,6 +123,7 @@ afterEach(() => {
   } else {
     delete URL.revokeObjectURL;
   }
+  window.Image = originalImage;
 });
 
 describe("home page", () => {
@@ -381,10 +430,7 @@ describe("project image upload", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(
-      screen.getByRole("status"),
-    ).toHaveTextContent(/ready for the next phase/i);
-
+    expect(window.location.pathname).toBe(`/projects/${project.id}/regions`);
   });
 
   it("accepts a dropped photo and shows the server upload error", async () => {
@@ -412,6 +458,157 @@ describe("project image upload", () => {
       expect.any(FormData),
       expect.objectContaining({ onUploadProgress: expect.any(Function) }),
     );
+  });
+
+  it("continues to the protected region editor and reloads saved regions", async () => {
+    setSignedIn();
+    URL.createObjectURL = vi.fn(() => "blob:saved-house");
+    URL.revokeObjectURL = vi.fn();
+    const savedRegion = {
+      id: "region-1",
+      project_id: project.id,
+      type: "main_wall",
+      points: [[10, 20], [100, 20], [100, 80], [10, 80]],
+      confirmed: true,
+    };
+    axios.get.mockImplementation((url) => {
+      if (url === "/api/auth/me") {
+        return Promise.resolve({ data: user });
+      }
+      if (url === `/api/projects/${project.id}`) {
+        return Promise.resolve({ data: project });
+      }
+      if (url === `/api/projects/${project.id}/image`) {
+        return Promise.resolve({ data: new Blob(["saved image"]) });
+      }
+      if (url === `/api/projects/${project.id}/regions`) {
+        return Promise.resolve({ data: [savedRegion] });
+      }
+      return Promise.resolve({ data: { status: "ok" } });
+    });
+
+    renderAt(`/projects/${project.id}/regions`);
+
+    expect(await screen.findByRole("heading", { name: "Mark exterior regions" }))
+      .toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /main wall/i }))
+      .toHaveTextContent("Confirmed");
+    expect(screen.getByRole("list", { name: "Region type legend" }))
+      .toHaveTextContent("Window");
+    expect(axios.get).toHaveBeenCalledWith(
+      `/api/projects/${project.id}/regions`,
+    );
+  });
+
+  it("redirects anonymous users away from the region editor", async () => {
+    setAnonymous();
+
+    renderAt(`/projects/${project.id}/regions`);
+
+    expect(await screen.findByRole("heading", { name: "Welcome back" }))
+      .toBeInTheDocument();
+  });
+
+  it("draws, undoes, saves, moves, changes, confirms, and deletes a region", async () => {
+    const savedRegion = {
+      id: "region-2",
+      project_id: project.id,
+      type: "main_wall",
+      points: [[200, 200], [400, 200], [400, 400]],
+      confirmed: false,
+    };
+    window.Image = class {
+      naturalWidth = 1600;
+      naturalHeight = 1200;
+
+      set src(_value) {
+        queueMicrotask(() => this.onload?.());
+      }
+    };
+    URL.createObjectURL = vi.fn(() => "blob:editor-house");
+    URL.revokeObjectURL = vi.fn();
+    axios.get.mockImplementation((url) => {
+      if (url === "/api/auth/me") {
+        return Promise.resolve({ data: user });
+      }
+      if (url === `/api/projects/${project.id}`) {
+        return Promise.resolve({ data: project });
+      }
+      if (url === `/api/projects/${project.id}/image`) {
+        return Promise.resolve({ data: new Blob(["saved image"]) });
+      }
+      if (url === `/api/projects/${project.id}/regions`) {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.resolve({ data: { status: "ok" } });
+    });
+    axios.post.mockResolvedValueOnce({ data: savedRegion });
+    axios.put.mockImplementation((url, payload) =>
+      Promise.resolve({
+        data: {
+          ...savedRegion,
+          ...payload,
+          points: payload.points ?? savedRegion.points,
+        },
+      }),
+    );
+    axios.delete.mockResolvedValueOnce({ status: 204 });
+
+    renderAt(`/projects/${project.id}/regions`);
+
+    await screen.findByRole("heading", { name: "Mark exterior regions" });
+    const canvas = await screen.findByTestId("region-canvas");
+    fireEvent.click(canvas, { clientX: 100, clientY: 100 });
+    fireEvent.click(canvas, { clientX: 200, clientY: 100 });
+    fireEvent.click(canvas, { clientX: 300, clientY: 200 });
+    fireEvent.click(canvas, { clientX: 400, clientY: 300 });
+    fireEvent.click(screen.getByRole("button", { name: "Undo last point" }));
+    expect(screen.getByText("3 points")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close polygon" }));
+    fireEvent.change(screen.getByLabelText("New region type"), {
+      target: { value: "main_wall" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save region" }));
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(
+        `/api/projects/${project.id}/regions`,
+        {
+          type: "main_wall",
+          points: [[200, 200], [400, 200], [600, 400]],
+        },
+      );
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Drag vertex 1" }));
+    await waitFor(() => {
+      expect(axios.put).toHaveBeenCalledWith(
+        `/api/projects/${project.id}/regions/region-2`,
+        { points: [[220, 220], [400, 200], [400, 400]] },
+      );
+    });
+    fireEvent.change(screen.getByLabelText("Selected region type"), {
+      target: { value: "door" },
+    });
+    await waitFor(() => {
+      expect(axios.put).toHaveBeenCalledWith(
+        `/api/projects/${project.id}/regions/region-2`,
+        { type: "door" },
+      );
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm region" }));
+    await waitFor(() => {
+      expect(axios.put).toHaveBeenCalledWith(
+        `/api/projects/${project.id}/regions/region-2`,
+        { confirmed: true },
+      );
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete selected region" }));
+    await waitFor(() => {
+      expect(axios.delete).toHaveBeenCalledWith(
+        `/api/projects/${project.id}/regions/region-2`,
+      );
+    });
   });
 
   it("warns before replacing an uploaded image", async () => {

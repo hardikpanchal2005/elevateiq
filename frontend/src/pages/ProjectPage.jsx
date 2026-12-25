@@ -32,7 +32,6 @@ export default function ProjectPage() {
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const [continued, setContinued] = useState(false);
   const fileInputRef = useRef(null);
   const previewUrlRef = useRef("");
 
@@ -53,7 +52,6 @@ export default function ProjectPage() {
     setUploadError("");
     setHasImage(false);
     setImageDetails(null);
-    setContinued(false);
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current = "";
@@ -112,7 +110,6 @@ export default function ProjectPage() {
       return;
     }
     setUploadError("");
-    setContinued(false);
     if (!isSupportedImage(file)) {
       setUploadError("Choose a JPG or PNG image.");
       return;
@@ -339,17 +336,12 @@ export default function ProjectPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setContinued(true)}
+                      onClick={() => navigate(`/projects/${projectId}/regions`)}
                       className="rounded-xl bg-emerald-950 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900"
                     >
                       Continue
                     </button>
                   </div>
-                )}
-                {continued && (
-                  <p role="status" className="mt-4 text-sm text-emerald-800">
-                    Your photo is ready for the next phase.
-                  </p>
                 )}
               </div>
               <div className="flex min-h-72 items-center justify-center overflow-hidden rounded-2xl bg-slate-100 p-3">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   BrowserRouter,
   Link,
@@ -13,6 +13,8 @@ import AuthPage from "./pages/AuthPage.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import LogoutPage from "./pages/LogoutPage.jsx";
 import ProjectPage from "./pages/ProjectPage.jsx";
+
+const RegionEditorPage = lazy(() => import("./pages/RegionEditorPage.jsx"));
 
 function HomePage() {
   const [backendStatus, setBackendStatus] = useState("checking");
@@ -223,6 +225,24 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/:projectId/regions"
+            element={
+              <ProtectedRoute>
+                <Suspense
+                  fallback={
+                    <main className="grid min-h-screen place-items-center">
+                      <p role="status" className="text-sm text-slate-600">
+                        Loading region editor…
+                      </p>
+                    </main>
+                  }
+                >
+                  <RegionEditorPage />
+                </Suspense>
               </ProtectedRoute>
             }
           />
