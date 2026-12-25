@@ -76,6 +76,10 @@ export default function DesignPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [previewError, setPreviewError] = useState("");
+  const [previewVersionId, setPreviewVersionId] = useState("");
+  const [previewRevision, setPreviewRevision] = useState(0);
+  const [comparisonPosition, setComparisonPosition] = useState(50);
   const [working, setWorking] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -90,6 +94,10 @@ export default function DesignPage() {
     setSelectedVersionId("");
     setSelectedRegionId("");
     setActionError("");
+    setPreviewError("");
+    setPreviewVersionId("");
+    setPreviewRevision(0);
+    setComparisonPosition(50);
     setWorking("");
     Promise.all([
       api.get(`/api/projects/${projectId}`),
@@ -264,6 +272,8 @@ export default function DesignPage() {
             : version,
         ),
       );
+      setPreviewError("");
+      setPreviewVersionId("");
     } catch (error) {
       setActionError(getErrorMessage(error, "Unable to assign this material."));
     } finally {
@@ -293,8 +303,30 @@ export default function DesignPage() {
             : version,
         ),
       );
+      setPreviewError("");
+      setPreviewVersionId("");
     } catch (error) {
       setActionError(getErrorMessage(error, "Unable to remove this assignment."));
+    } finally {
+      setWorking("");
+    }
+  }
+
+  async function generatePreview() {
+    if (!activeVersion || working) {
+      return;
+    }
+    setPreviewError("");
+    setPreviewVersionId("");
+    setWorking("preview");
+    try {
+      await api.post(
+        `/api/projects/${projectId}/designs/${activeVersion.id}/preview`,
+      );
+      setPreviewVersionId(activeVersion.id);
+      setPreviewRevision((current) => current + 1);
+    } catch (error) {
+      setPreviewError(getErrorMessage(error, "Unable to generate preview."));
     } finally {
       setWorking("");
     }
@@ -399,7 +431,10 @@ export default function DesignPage() {
               <select
                 id="current-design-version"
                 value={selectedVersionId}
-                onChange={(event) => setSelectedVersionId(event.target.value)}
+                onChange={(event) => {
+                  setSelectedVersionId(event.target.value);
+                  setPreviewError("");
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
               >
                 <option value="">Select a version</option>
@@ -469,6 +504,137 @@ export default function DesignPage() {
               >
                 Delete version
               </button>
+            </div>
+          </section>
+
+          <section className="mt-6 grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-[minmax(15rem,0.8fr)_minmax(0,1.2fr)]">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-slate-950">
+                Selected materials
+              </h2>
+              {activeVersion?.assignments?.length ? (
+                <ul className="mt-3 divide-y divide-slate-100">
+                  {activeVersion.assignments.map((assignment) => {
+                    const region = regions.find(
+                      (item) => item.id === assignment.region_id,
+                    );
+                    return (
+                      <li
+                        key={assignment.id ?? assignment.region_id}
+                        className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-slate-900">
+                            {assignment.material_name}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {regionLabels[region?.type] ?? "Region"}
+                          </p>
+                        </div>
+                        {assignment.colour && (
+                          <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">
+                            {assignment.colour}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="mt-2 text-sm text-slate-600">
+                  {activeVersion
+                    ? "No materials assigned to this design version."
+                    : "Select a design version to view its materials."}
+                </p>
+              )}
+              <p className="mt-5 text-xs leading-5 text-slate-500">
+                Conceptual preview, not a construction drawing
+              </p>
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold tracking-tight text-slate-950">
+                    Renovation preview
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Compare the original photo with your selected materials.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={generatePreview}
+                  disabled={!activeVersion || Boolean(working)}
+                  className="rounded-lg bg-emerald-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {working === "preview" ? "Generating preview…" : "Generate preview"}
+                </button>
+              </div>
+              {working === "preview" && (
+                <p role="status" className="mt-3 text-sm text-slate-600">
+                  Generating preview…
+                </p>
+              )}
+              {previewError && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800"
+                >
+                  {previewError}
+                </p>
+              )}
+              {activeVersion && previewVersionId === activeVersion.id && (
+                <div className="mt-4">
+                  <div className="relative mx-auto max-w-4xl overflow-hidden rounded-xl bg-slate-100">
+                    <img
+                      src={`/api/projects/${projectId}/image`}
+                      alt="Original exterior"
+                      className="block h-auto max-h-[65vh] w-full object-contain"
+                    />
+                    <div
+                      className="absolute inset-0 overflow-hidden"
+                      style={{
+                        clipPath: `inset(0 ${100 - comparisonPosition}% 0 0)`,
+                      }}
+                    >
+                      <img
+                        src={`/api/projects/${projectId}/designs/${activeVersion.id}/preview?revision=${previewRevision}`}
+                        alt="Redesigned exterior"
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                    <span className="absolute left-3 top-3 rounded-md bg-slate-950/75 px-2 py-1 text-xs font-medium text-white">
+                      Original
+                    </span>
+                    <span className="absolute right-3 top-3 rounded-md bg-emerald-950/85 px-2 py-1 text-xs font-medium text-white">
+                      Redesigned
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 top-0 w-0.5 bg-white shadow"
+                      style={{ left: `${comparisonPosition}%` }}
+                    />
+                  </div>
+                  <label
+                    htmlFor="before-after-comparison"
+                    className="mb-1 mt-3 block text-sm font-medium text-slate-700"
+                  >
+                    Before and after comparison
+                  </label>
+                  <input
+                    id="before-after-comparison"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={comparisonPosition}
+                    onChange={(event) =>
+                      setComparisonPosition(Number(event.target.value))
+                    }
+                    className="w-full accent-emerald-900"
+                  />
+                </div>
+              )}
             </div>
           </section>
 

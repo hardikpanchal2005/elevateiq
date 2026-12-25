@@ -1,4 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import axios from "axios";
 import App from "./App.jsx";
@@ -502,6 +510,131 @@ describe("project image upload", () => {
     expect(axios.get).toHaveBeenCalledWith(
       `/api/projects/${project.id}/regions`,
     );
+  });
+
+  describe("design preview", () => {
+    const previewUrl = `/api/projects/${project.id}/designs/version-1/preview`;
+
+    function mockDesignPage() {
+      setSignedIn();
+      axios.get.mockImplementation((url) => {
+        if (url === "/api/auth/me") {
+          return Promise.resolve({ data: user });
+        }
+        if (url === `/api/projects/${project.id}`) {
+          return Promise.resolve({ data: project });
+        }
+        if (url === `/api/projects/${project.id}/regions`) {
+          return Promise.resolve({
+            data: [
+              {
+                id: "wall-1",
+                project_id: project.id,
+                type: "main_wall",
+                points: [[10, 20], [100, 20], [100, 80]],
+                confirmed: true,
+              },
+            ],
+          });
+        }
+        if (url === "/api/materials") {
+          return Promise.resolve({
+            data: [
+              {
+                id: "paint-white",
+                name: "Exterior Paint - White",
+                category: "paint",
+                unit: "litre",
+                coverage: "100.00",
+                material_rate: "350.00",
+                labour_rate: "20.00",
+                wastage_percentage: "10.00",
+                colour: "White",
+                description: "Exterior paint in White.",
+              },
+            ],
+          });
+        }
+        if (url === `/api/projects/${project.id}/design-versions`) {
+          return Promise.resolve({
+            data: [
+              {
+                id: "version-1",
+                project_id: project.id,
+                name: "Initial",
+                assignments: [
+                  {
+                    id: "assignment-1",
+                    region_id: "wall-1",
+                    material_id: "paint-white",
+                    material_name: "Exterior Paint - White",
+                    category: "paint",
+                    colour: "White",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        return Promise.resolve({ data: { status: "ok" } });
+      });
+    }
+
+    it("generates a preview and shows material summary and comparison slider", async () => {
+      mockDesignPage();
+      axios.post.mockResolvedValue({ data: {} });
+
+      renderAt(`/projects/${project.id}/design`);
+
+      expect(
+        await screen.findByRole("heading", { name: "Selected materials" }),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText("Exterior Paint - White").length).toBeGreaterThan(1);
+      expect(screen.getAllByText("Main wall").length).toBeGreaterThan(1);
+      expect(
+        screen.getByText("Conceptual preview, not a construction drawing"),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Generate preview" }));
+
+      await waitFor(() => {
+        expect(axios.post).toHaveBeenCalledWith(previewUrl);
+      });
+      expect(await screen.findByRole("img", { name: "Original exterior" }))
+        .toHaveAttribute("src", `/api/projects/${project.id}/image`);
+      expect(screen.getByRole("img", { name: "Redesigned exterior" }))
+        .toHaveAttribute("src", expect.stringContaining(previewUrl));
+      const slider = screen.getByRole("slider", {
+        name: "Before and after comparison",
+      });
+      expect(slider).toHaveValue("50");
+      fireEvent.change(slider, { target: { value: "25" } });
+      expect(slider).toHaveValue("25");
+    });
+
+    it("shows preview loading and error states", async () => {
+      mockDesignPage();
+      let rejectPreview;
+      axios.post.mockReturnValue(
+        new Promise((_, reject) => {
+          rejectPreview = reject;
+        }),
+      );
+
+      renderAt(`/projects/${project.id}/design`);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Generate preview" }),
+      );
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Generating preview…",
+      );
+
+      await act(async () => {
+        rejectPreview({ response: { data: { detail: "Preview failed." } } });
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Preview failed.");
+      expect(screen.getByRole("button", { name: "Generate preview" }))
+        .toBeEnabled();
+    });
   });
 
   it("redirects anonymous users away from the design page", async () => {
