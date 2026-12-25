@@ -1,0 +1,100 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from backend.app.core.database import get_db
+from backend.app.models.design_version import DesignVersion
+from backend.app.models.project import Project
+from backend.app.models.user import User
+from backend.app.routes.auth import current_user
+from backend.app.services import designs as design_service
+from backend.app.services import previews as preview_service
+from backend.app.services.projects import get_project
+
+router = APIRouter(prefix="/projects/{project_id}/designs", tags=["previews"])
+DbSession = Annotated[Session, Depends(get_db)]
+AuthenticatedUser = Annotated[User, Depends(current_user)]
+
+
+def _owned_project_or_404(
+    db: Session, project_id: UUID, user_id: UUID
+) -> Project:
+    project = get_project(db, project_id, user_id)
+    if project is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project not found",
+        )
+    return project
+
+
+def _design_or_404(
+    db: Session, project_id: UUID, design_id: UUID
+) -> DesignVersion:
+    version = design_service.get_design_version(db, project_id, design_id)
+    if version is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Design version not found",
+        )
+    return version
+
+
+@router.post("/{design_id}/preview")
+def post_design_preview(
+    project_id: UUID,
+    design_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> FileResponse:
+    project = _owned_project_or_404(db, project_id, user.id)
+    version = _design_or_404(db, project.id, design_id)
+    try:
+        preview_path = preview_service.generate_preview(db, project, version)
+    except preview_service.ProjectImageMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except preview_service.PreviewMaskMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="A region mask could not be read.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Design preview could not be stored.",
+        ) from exc
+    return FileResponse(preview_path, media_type="image/png")
+
+
+@router.get("/{design_id}/preview")
+def get_design_preview(
+    project_id: UUID,
+    design_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> FileResponse:
+    project = _owned_project_or_404(db, project_id, user.id)
+    _design_or_404(db, project.id, design_id)
+    preview_path = preview_service.get_preview_path(project.id, design_id)
+    if (
+        preview_path.is_symlink()
+        or preview_path.parent.is_symlink()
+        or preview_path.parent.parent.is_symlink()
+        or not preview_path.is_file()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Design preview not found",
+        )
+    return FileResponse(preview_path, media_type="image/png")

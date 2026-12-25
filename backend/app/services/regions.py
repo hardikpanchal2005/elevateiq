@@ -11,6 +11,7 @@ from backend.app.models.design_assignment import DesignAssignment
 from backend.app.models.project import Project
 from backend.app.models.region import Region
 from backend.app.services import images, projects
+from backend.app.services.previews import invalidate_project_previews
 
 
 class InvalidRegionError(ValueError):
@@ -172,6 +173,7 @@ def create_region(
     db.add(region)
     db.flush()
     _commit_with_masks(db, project, list_regions(db, project.id))
+    invalidate_project_previews(project.id)
     db.refresh(region)
     return region
 
@@ -211,6 +213,7 @@ def update_region(
     if confirmed is not None:
         region.confirmed = confirmed
     _commit_with_masks(db, project, list_regions(db, project.id))
+    invalidate_project_previews(project.id)
     db.refresh(region)
     return region
 
@@ -230,3 +233,4 @@ def delete_region(db: Session, project: Project, region: Region) -> None:
     else:
         db.commit()
         delete_project_masks(project_id)
+    invalidate_project_previews(project_id)

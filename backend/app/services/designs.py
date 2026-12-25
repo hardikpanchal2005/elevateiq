@@ -9,6 +9,7 @@ from backend.app.models.design_version import DesignVersion
 from backend.app.models.material import Material
 from backend.app.models.project import Project
 from backend.app.models.region import Region
+from backend.app.services import previews
 
 
 class DesignConflictError(ValueError):
@@ -74,8 +75,11 @@ def get_assignment(
 
 
 def delete_design_version(db: Session, version: DesignVersion) -> None:
+    project_id = version.project_id
+    version_id = version.id
     db.delete(version)
     db.commit()
+    previews.invalidate_design_preview(project_id, version_id)
 
 
 def clear_project_designs(db: Session, project_id: UUID) -> None:
@@ -170,6 +174,7 @@ def create_assignment(
             ) from exc
         raise
     db.refresh(assignment)
+    previews.invalidate_design_preview(project_id, version.id)
     return assignment
 
 
@@ -191,9 +196,14 @@ def update_assignment(
         setattr(assignment, key, value)
     db.commit()
     db.refresh(assignment)
+    previews.invalidate_design_preview(project_id, version.id)
     return assignment
 
 
 def delete_assignment(db: Session, assignment: DesignAssignment) -> None:
+    version = assignment.design_version
+    project_id = version.project_id
+    version_id = version.id
     db.delete(assignment)
     db.commit()
+    previews.invalidate_design_preview(project_id, version_id)

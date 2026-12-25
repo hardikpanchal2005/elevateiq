@@ -101,5 +101,8 @@ def delete_project(db: Session, project: Project) -> None:
     from backend.app.services import designs
 
     designs.clear_project_designs(db, project.id)
+    from backend.app.services.previews import invalidate_project_previews
+
+    invalidate_project_previews(project.id)
     db.delete(project)
     db.commit()

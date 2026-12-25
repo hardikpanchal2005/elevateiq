@@ -145,6 +145,9 @@ def save_project_image(
         target_path.unlink(missing_ok=True)
         raise
     region_service.delete_project_masks(project.id)
+    from backend.app.services.previews import invalidate_project_previews
+
+    invalidate_project_previews(project.id)
     if previous_path != target_path and previous_path.exists():
         previous_path.unlink()
     return processed

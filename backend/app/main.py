@@ -14,6 +14,7 @@ from backend.app.routes.auth import limiter, router as auth_router
 from backend.app.routes.designs import router as designs_router
 from backend.app.routes.health import router as health_router
 from backend.app.routes.materials import router as materials_router
+from backend.app.routes.previews import router as previews_router
 from backend.app.routes.projects import router as projects_router
 from backend.app.services.materials import seed_materials
 
@@ -38,3 +39,4 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(materials_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(designs_router, prefix="/api")
+app.include_router(previews_router, prefix="/api")

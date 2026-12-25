@@ -1,6 +1,7 @@
 from decimal import Decimal
 from io import BytesIO
 
+import numpy as np
 from PIL import Image
 import pytest
 from sqlalchemy import text
@@ -76,6 +77,15 @@ def _create_version(client, project_id: str, name: str = "Initial") -> dict:
 
 def _material(materials: list[dict], name: str) -> dict:
     return next(material for material in materials if material["name"] == name)
+
+
+def _preview_url(project_id: str, design_id: str) -> str:
+    return f"/api/projects/{project_id}/designs/{design_id}/preview"
+
+
+def _decode_png(content: bytes) -> np.ndarray:
+    with Image.open(BytesIO(content)) as image:
+        return np.asarray(image.convert("RGB"))
 
 
 def test_material_catalogue_is_seeded_idempotently_with_decimal_rates(client):
@@ -321,3 +331,175 @@ def test_deleting_a_region_removes_its_version_assignments(client):
 
     assert deleted.status_code == 204
     assert client.get(assignments_url).json() == []
+
+
+def test_preview_preserves_unassigned_and_excluded_window_pixels(client):
+    _register(client)
+    project = _create_project(client)
+    brightness = np.tile(np.arange(60, 80, dtype=np.uint8), (20, 1))
+    y, x = np.indices((480, 640))
+    gradient = np.stack(
+        (80 + x % 100, 90 + y % 100, 100 + (x + y) % 100),
+        axis=2,
+    ).astype(np.uint8)
+    gradient[1:21, 1:21] = np.repeat(brightness[:, :, np.newaxis], 3, axis=2)
+    gradient_file = BytesIO()
+    Image.fromarray(gradient).save(gradient_file, format="PNG")
+    uploaded = client.post(
+        f"/api/projects/{project['id']}/image",
+        files={"file": ("gradient.png", gradient_file.getvalue(), "image/png")},
+        headers={"Origin": _ORIGIN},
+    )
+    assert uploaded.status_code == 200
+    wall = _create_region(client, project["id"], "main_wall")
+    window = client.post(
+        f"/api/projects/{project['id']}/regions",
+        json={
+            "type": "window",
+            "points": [[5, 5], [10, 5], [10, 10], [5, 10]],
+        },
+        headers={"Origin": _ORIGIN},
+    ).json()
+    version = _create_version(client, project["id"])
+    materials = client.get("/api/materials").json()
+    paint = _material(materials, "Exterior Paint - Terracotta")
+    assignment_url = (
+        f"/api/projects/{project['id']}/design-versions/"
+        f"{version['id']}/assignments"
+    )
+    assignment = client.post(
+        assignment_url,
+        json={"region_id": wall["id"], "material_id": paint["id"]},
+        headers={"Origin": _ORIGIN},
+    )
+    assert assignment.status_code == 201
+
+    source = _decode_png(client.get(f"/api/projects/{project['id']}/image").content)
+    preview_url = _preview_url(project["id"], version["id"])
+    assert client.get(preview_url).status_code == 404
+    generated = client.post(preview_url, headers={"Origin": _ORIGIN})
+
+    assert generated.status_code == 200
+    assert generated.headers["content-type"] == "image/png"
+    preview = _decode_png(generated.content)
+    assert preview.shape == source.shape
+    assigned = np.zeros(source.shape[:2], dtype=bool)
+    assigned[1:21, 1:21] = True
+    excluded_window = np.zeros(source.shape[:2], dtype=bool)
+    excluded_window[5:11, 5:11] = True
+    assigned &= ~excluded_window
+    assert np.array_equal(preview[~assigned], source[~assigned])
+    assert np.array_equal(preview[excluded_window], source[excluded_window])
+    assert not np.array_equal(preview[assigned], source[assigned])
+    assert np.array_equal(
+        np.max(preview[assigned], axis=1),
+        np.max(source[assigned], axis=1),
+    )
+
+    fetched = client.get(preview_url)
+    assert fetched.status_code == 200
+    assert fetched.content == generated.content
+
+
+@pytest.mark.parametrize(
+    ("material_name", "region_type", "textured"),
+    [
+        ("Stone Cladding", "main_wall", True),
+        ("Wall Tiles", "main_wall", True),
+        ("Texture Finish", "main_wall", True),
+        ("Panels", "main_wall", True),
+        ("Glass Railing", "railing", False),
+    ],
+)
+def test_preview_applies_generated_material_appearance(
+    client, material_name, region_type, textured
+):
+    _register(client)
+    project = _create_project(client)
+    region = _create_region(client, project["id"], region_type)
+    version = _create_version(client, project["id"])
+    material = _material(client.get("/api/materials").json(), material_name)
+    assignment_url = (
+        f"/api/projects/{project['id']}/design-versions/"
+        f"{version['id']}/assignments"
+    )
+    assignment = client.post(
+        assignment_url,
+        json={"region_id": region["id"], "material_id": material["id"]},
+        headers={"Origin": _ORIGIN},
+    )
+    assert assignment.status_code == 201
+
+    preview = client.post(
+        _preview_url(project["id"], version["id"]),
+        headers={"Origin": _ORIGIN},
+    )
+    assert preview.status_code == 200
+    pixels = _decode_png(preview.content)[1:21, 1:21]
+    assert not np.array_equal(pixels, np.full_like(pixels, 120))
+    if textured:
+        assert len(np.unique(pixels.reshape(-1, 3), axis=0)) > 1
+
+
+def test_preview_cache_is_invalidated_by_design_changes(client):
+    _register(client)
+    project = _create_project(client)
+    wall = _create_region(client, project["id"], "main_wall")
+    version = _create_version(client, project["id"])
+    materials = client.get("/api/materials").json()
+    paint = _material(materials, "Exterior Paint - White")
+    assignment_url = (
+        f"/api/projects/{project['id']}/design-versions/"
+        f"{version['id']}/assignments"
+    )
+    client.post(
+        assignment_url,
+        json={"region_id": wall["id"], "material_id": paint["id"]},
+        headers={"Origin": _ORIGIN},
+    )
+    preview_url = _preview_url(project["id"], version["id"])
+    assert client.post(preview_url).status_code == 200
+
+    updated = client.put(
+        f"{assignment_url}/{wall['id']}",
+        json={
+            "material_id": _material(materials, "Exterior Paint - Charcoal")[
+                "id"
+            ]
+        },
+        headers={"Origin": _ORIGIN},
+    )
+    assert updated.status_code == 200
+    assert client.get(preview_url).status_code == 404
+    assert client.post(preview_url).status_code == 200
+
+    changed_region = client.put(
+        f"/api/projects/{project['id']}/regions/{wall['id']}",
+        json={"points": [[2, 2], [21, 2], [21, 21], [2, 21]]},
+        headers={"Origin": _ORIGIN},
+    )
+    assert changed_region.status_code == 200
+    assert client.get(preview_url).status_code == 404
+    assert client.post(preview_url).status_code == 200
+
+    replacement = BytesIO()
+    Image.new("RGB", (640, 480), (80, 100, 120)).save(replacement, format="PNG")
+    uploaded = client.post(
+        f"/api/projects/{project['id']}/image",
+        files={"file": ("replacement.png", replacement.getvalue(), "image/png")},
+        headers={"Origin": _ORIGIN},
+    )
+    assert uploaded.status_code == 200
+    assert client.get(preview_url).status_code == 404
+
+
+def test_preview_requires_project_ownership(client):
+    _register(client)
+    project = _create_project(client)
+    version = _create_version(client, project["id"])
+    preview_url = _preview_url(project["id"], version["id"])
+    client.cookies.clear()
+    _register(client, "other@example.com")
+
+    assert client.post(preview_url).status_code == 404
+    assert client.get(preview_url).status_code == 404
