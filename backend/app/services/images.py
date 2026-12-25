@@ -135,12 +135,16 @@ def save_project_image(
         raise
 
     project.original_path = str(target_path)
+    from backend.app.services import regions as region_service
+
+    region_service.clear_project_regions(db, project.id)
     try:
         db.commit()
     except SQLAlchemyError:
         db.rollback()
         target_path.unlink(missing_ok=True)
         raise
+    region_service.delete_project_masks(project.id)
     if previous_path != target_path and previous_path.exists():
         previous_path.unlink()
     return processed

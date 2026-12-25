@@ -92,6 +92,10 @@ def delete_project(db: Session, project: Project) -> None:
         raise InvalidStoredPathError(
             "The stored project path must refer to a file."
         )
+    from backend.app.services import regions
+
+    regions.clear_project_regions(db, project.id)
+    regions.delete_project_masks(project.id)
     if stored_path.exists() or stored_path.is_symlink():
         stored_path.unlink()
     db.delete(project)

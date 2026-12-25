@@ -15,10 +15,12 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 from backend.app.models.project import Project
+from backend.app.models.region import Region
 from backend.app.models.user import User
 from backend.app.routes.auth import current_user
 from backend.app.schemas.image import ProjectImageResponse
 from backend.app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
+from backend.app.schemas.region import RegionCreate, RegionResponse, RegionUpdate
 from backend.app.services.images import (
     ImageTooLargeError,
     InvalidImageError,
@@ -35,6 +37,7 @@ from backend.app.services.projects import (
     list_projects,
     update_project,
 )
+from backend.app.services import regions as region_service
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 DbSession = Annotated[Session, Depends(get_db)]
@@ -180,3 +183,124 @@ def get_project_image(
         image_path,
         media_type=get_project_image_media_type(image_path),
     )
+
+
+@router.get(
+    "/{project_id}/regions",
+    response_model=list[RegionResponse],
+)
+def get_project_regions(
+    project_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> list[Region]:
+    project = owned_project_or_404(db, project_id, user.id)
+    return region_service.list_regions(db, project.id)
+
+
+@router.post(
+    "/{project_id}/regions",
+    response_model=RegionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def post_project_region(
+    project_id: UUID,
+    region_data: RegionCreate,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> Region:
+    project = owned_project_or_404(db, project_id, user.id)
+    try:
+        return region_service.create_region(
+            db,
+            project,
+            region_data.type,
+            region_data.points,
+            region_data.confirmed,
+        )
+    except region_service.ProjectImageMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except region_service.InvalidRegionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Region masks could not be stored.",
+        ) from exc
+
+
+@router.put(
+    "/{project_id}/regions/{region_id}",
+    response_model=RegionResponse,
+)
+def put_project_region(
+    project_id: UUID,
+    region_id: UUID,
+    region_data: RegionUpdate,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> Region:
+    project = owned_project_or_404(db, project_id, user.id)
+    region = region_service.get_region(db, project.id, region_id)
+    if region is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Region not found",
+        )
+    try:
+        return region_service.update_region(
+            db,
+            project,
+            region,
+            region_data.type,
+            region_data.points,
+            region_data.confirmed,
+        )
+    except region_service.ProjectImageMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except region_service.InvalidRegionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Region masks could not be stored.",
+        ) from exc
+
+
+@router.delete(
+    "/{project_id}/regions/{region_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_project_region(
+    project_id: UUID,
+    region_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> Response:
+    project = owned_project_or_404(db, project_id, user.id)
+    region = region_service.get_region(db, project.id, region_id)
+    if region is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Region not found",
+        )
+    try:
+        region_service.delete_region(db, project, region)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Region masks could not be deleted.",
+        ) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
