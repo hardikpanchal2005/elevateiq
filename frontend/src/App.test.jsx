@@ -22,6 +22,8 @@ const project = {
   status: "draft",
   created_at: "2026-01-01T12:00:00Z",
 };
+const originalCreateObjectURL = URL.createObjectURL;
+const originalRevokeObjectURL = URL.revokeObjectURL;
 
 function setAnonymous() {
   axios.get.mockImplementation((url) => {
@@ -46,6 +48,9 @@ function setSignedIn(projects = []) {
     if (url === `/api/projects/${project.id}`) {
       return Promise.resolve({ data: project });
     }
+    if (url === `/api/projects/${project.id}/image`) {
+      return Promise.reject({ response: { status: 404 } });
+    }
     return Promise.resolve({ data: { status: "ok" } });
   });
 }
@@ -60,6 +65,16 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
   vi.restoreAllMocks();
   vi.resetAllMocks();
+  if (originalCreateObjectURL) {
+    URL.createObjectURL = originalCreateObjectURL;
+  } else {
+    delete URL.createObjectURL;
+  }
+  if (originalRevokeObjectURL) {
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  } else {
+    delete URL.revokeObjectURL;
+  }
 });
 
 describe("home page", () => {
@@ -293,5 +308,142 @@ describe("project dashboard", () => {
     });
     renderAt("/dashboard");
     expect(await screen.findByRole("alert")).toHaveTextContent("Network Error");
+  });
+});
+
+describe("project image upload", () => {
+  it("shows an image already saved to the project", async () => {
+    setSignedIn();
+    URL.createObjectURL = vi.fn(() => "blob:saved-house");
+    URL.revokeObjectURL = vi.fn();
+    axios.get.mockImplementation((url) => {
+      if (url === "/api/auth/me") {
+        return Promise.resolve({ data: user });
+      }
+      if (url === `/api/projects/${project.id}`) {
+        return Promise.resolve({ data: project });
+      }
+      if (url === `/api/projects/${project.id}/image`) {
+        return Promise.resolve({ data: new Blob(["saved image"]) });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    renderAt(`/projects/${project.id}`);
+
+    expect(
+      await screen.findByRole("img", { name: "House exterior preview" }),
+    ).toHaveAttribute("src", "blob:saved-house");
+    expect(
+      screen.getByRole("button", { name: "Replace image" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+  });
+
+  it("uploads a selected photo with progress, preview, warnings, and continue state", async () => {
+    setSignedIn();
+    let resolveUpload;
+    axios.post.mockImplementationOnce((url, formData, config) => {
+      config.onUploadProgress({ loaded: 45, total: 100 });
+      return new Promise((resolve) => {
+        resolveUpload = resolve;
+      });
+    });
+    URL.createObjectURL = vi.fn(() => "blob:house-preview");
+    URL.revokeObjectURL = vi.fn();
+
+    renderAt(`/projects/${project.id}`);
+
+    expect(await screen.findByText(/JPG or PNG/i)).toBeInTheDocument();
+    const input = screen.getByLabelText("Choose a house photo");
+    expect(input).toHaveAttribute("accept", expect.stringContaining(".jpg"));
+    const photo = new File(["house image"], "house.jpg", { type: "image/jpeg" });
+    fireEvent.change(input, { target: { files: [photo] } });
+
+    expect(screen.getByRole("progressbar", { name: "Upload progress" })).toHaveValue(45);
+    expect(screen.getByRole("status")).toHaveTextContent(/Uploading/i);
+    expect(axios.post).toHaveBeenCalledWith(
+      `/api/projects/${project.id}/image`,
+      expect.any(FormData),
+      expect.objectContaining({ onUploadProgress: expect.any(Function) }),
+    );
+    expect(screen.getByRole("img", { name: "House exterior preview" })).toHaveAttribute(
+      "src",
+      "blob:house-preview",
+    );
+
+    resolveUpload({
+      data: { width: 1600, height: 1200, warnings: ["blurry"] },
+    });
+    expect(await screen.findByText("1600 × 1200 pixels")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Image quality warnings" })).toHaveTextContent(
+      "blurry",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(
+      screen.getByRole("status"),
+    ).toHaveTextContent(/ready for the next phase/i);
+
+  });
+
+  it("accepts a dropped photo and shows the server upload error", async () => {
+    setSignedIn();
+    URL.createObjectURL = vi.fn(() => "blob:house-preview");
+    URL.revokeObjectURL = vi.fn();
+    axios.post.mockRejectedValueOnce({
+      response: { data: { detail: "Image files must be 10 MB or smaller." } },
+    });
+
+    renderAt(`/projects/${project.id}`);
+
+    const dropArea = await screen.findByRole("region", {
+      name: "House photo upload area",
+    });
+    const photo = new File(["large image"], "house.png", { type: "image/png" });
+    fireEvent.dragOver(dropArea);
+    fireEvent.drop(dropArea, { dataTransfer: { files: [photo] } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Image files must be 10 MB or smaller.",
+    );
+    expect(axios.post).toHaveBeenCalledWith(
+      `/api/projects/${project.id}/image`,
+      expect.any(FormData),
+      expect.objectContaining({ onUploadProgress: expect.any(Function) }),
+    );
+  });
+
+  it("warns before replacing an uploaded image", async () => {
+    setSignedIn();
+    axios.post.mockResolvedValue({
+      data: { width: 800, height: 640, warnings: [] },
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    URL.createObjectURL = vi.fn(() => "blob:house-preview");
+    URL.revokeObjectURL = vi.fn();
+
+    renderAt(`/projects/${project.id}`);
+
+    const input = await screen.findByLabelText("Choose a house photo");
+    const firstPhoto = new File(["first"], "house.png", { type: "image/png" });
+    fireEvent.change(input, { target: { files: [firstPhoto] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Replace image" }));
+
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringMatching(/saved regions will be lost/i),
+    );
+    expect(axios.post).toHaveBeenCalledTimes(1);
+
+    window.confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Replace image" }));
+    const replacement = new File(["replacement"], "new-house.jpg", {
+      type: "image/jpeg",
+    });
+    fireEvent.change(input, { target: { files: [replacement] } });
+
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledTimes(2);
+    });
   });
 });
