@@ -15,6 +15,7 @@ import LogoutPage from "./pages/LogoutPage.jsx";
 import ProjectPage from "./pages/ProjectPage.jsx";
 
 const RegionEditorPage = lazy(() => import("./pages/RegionEditorPage.jsx"));
+const DesignPage = lazy(() => import("./pages/DesignPage.jsx"));
 
 function HomePage() {
   const [backendStatus, setBackendStatus] = useState("checking");
@@ -242,6 +243,24 @@ export default function App() {
                   }
                 >
                   <RegionEditorPage />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/:projectId/design"
+            element={
+              <ProtectedRoute>
+                <Suspense
+                  fallback={
+                    <main className="grid min-h-screen place-items-center">
+                      <p role="status" className="text-sm text-slate-600">
+                        Loading materials and designs…
+                      </p>
+                    </main>
+                  }
+                >
+                  <DesignPage />
                 </Suspense>
               </ProtectedRoute>
             }

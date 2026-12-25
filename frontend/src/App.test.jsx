@@ -334,6 +334,7 @@ describe("project dashboard", () => {
     renderAt("/dashboard");
 
     expect(await screen.findByText("Loading projects…")).toBeInTheDocument();
+    await waitFor(() => expect(resolveProjects).toBeTypeOf("function"));
     resolveProjects({ data: [] });
     expect(await screen.findByText("No projects yet")).toBeInTheDocument();
   });
@@ -495,9 +496,255 @@ describe("project image upload", () => {
       .toHaveTextContent("Confirmed");
     expect(screen.getByRole("list", { name: "Region type legend" }))
       .toHaveTextContent("Window");
+    expect(
+      screen.getByRole("link", { name: "Choose materials" }),
+    ).toHaveAttribute("href", `/projects/${project.id}/design`);
     expect(axios.get).toHaveBeenCalledWith(
       `/api/projects/${project.id}/regions`,
     );
+  });
+
+  it("redirects anonymous users away from the design page", async () => {
+    setAnonymous();
+
+    renderAt(`/projects/${project.id}/design`);
+
+    expect(await screen.findByRole("heading", { name: "Welcome back" }))
+      .toBeInTheDocument();
+  });
+
+  it("filters the catalogue, assigns materials, and manages design versions", async () => {
+    setSignedIn();
+    const regions = [
+      {
+        id: "wall-1",
+        project_id: project.id,
+        type: "main_wall",
+        points: [[10, 20], [100, 20], [100, 80]],
+        confirmed: true,
+      },
+      {
+        id: "railing-1",
+        project_id: project.id,
+        type: "railing",
+        points: [[10, 20], [100, 20], [100, 80]],
+        confirmed: true,
+      },
+      {
+        id: "window-1",
+        project_id: project.id,
+        type: "window",
+        points: [[10, 20], [100, 20], [100, 80]],
+        confirmed: true,
+      },
+    ];
+    const materials = [
+      {
+        id: "paint-white",
+        name: "Exterior Paint - White",
+        category: "paint",
+        unit: "litre",
+        coverage: "100.00",
+        material_rate: "350.00",
+        labour_rate: "20.00",
+        wastage_percentage: "10.00",
+        colour: "White",
+        description: "Exterior paint in White.",
+      },
+      {
+        id: "paint-ivory",
+        name: "Exterior Paint - Ivory",
+        category: "paint",
+        unit: "litre",
+        coverage: "100.00",
+        material_rate: "350.00",
+        labour_rate: "20.00",
+        wastage_percentage: "10.00",
+        colour: "Ivory",
+        description: "Exterior paint in Ivory.",
+      },
+      {
+        id: "metal-railing",
+        name: "Metal Railing",
+        category: "railing",
+        unit: "running ft",
+        coverage: "1.00",
+        material_rate: "700.00",
+        labour_rate: "150.00",
+        wastage_percentage: "0.00",
+        colour: null,
+        description: "Powder-coated metal railing.",
+      },
+    ];
+    const initialVersions = [
+      { id: "version-1", project_id: project.id, name: "Initial", assignments: [] },
+      { id: "version-2", project_id: project.id, name: "Alternate", assignments: [] },
+    ];
+    const createdVersion = {
+      id: "version-3",
+      project_id: project.id,
+      name: "Summer",
+      assignments: [],
+    };
+    const versionsUrl = `/api/projects/${project.id}/design-versions`;
+    const assignmentUrl = `${versionsUrl}/version-1/assignments`;
+
+    axios.get.mockImplementation((url) => {
+      if (url === "/api/auth/me") {
+        return Promise.resolve({ data: user });
+      }
+      if (url === `/api/projects/${project.id}`) {
+        return Promise.resolve({ data: project });
+      }
+      if (url === `/api/projects/${project.id}/regions`) {
+        return Promise.resolve({ data: regions });
+      }
+      if (url === "/api/materials") {
+        return Promise.resolve({ data: materials });
+      }
+      if (url === versionsUrl) {
+        return Promise.resolve({ data: initialVersions });
+      }
+      return Promise.resolve({ data: { status: "ok" } });
+    });
+    axios.post.mockImplementation((url, payload) => {
+      if (url === versionsUrl) {
+        return Promise.resolve({ data: createdVersion });
+      }
+      const material = materials.find((item) => item.id === payload.material_id);
+      return Promise.resolve({
+        data: {
+          ...material,
+          id: "assignment-1",
+          material_id: material.id,
+          material_name: material.name,
+          design_version_id: "version-1",
+          region_id: payload.region_id,
+          created_at: "2026-01-01T12:00:00Z",
+        },
+      });
+    });
+    axios.put.mockImplementation((url, payload) => {
+      if (url === `${versionsUrl}/version-3`) {
+        return Promise.resolve({
+          data: { ...createdVersion, name: payload.name },
+        });
+      }
+      const material = materials.find((item) => item.id === payload.material_id);
+      return Promise.resolve({
+        data: {
+          ...material,
+          id: "assignment-1",
+          material_id: material.id,
+          material_name: material.name,
+          design_version_id: "version-1",
+          region_id: "wall-1",
+          created_at: "2026-01-01T12:00:00Z",
+        },
+      });
+    });
+    axios.delete.mockResolvedValue({ status: 204 });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    renderAt(`/projects/${project.id}/design`);
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Materials & design versions",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/demo values/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter materials by category"), {
+      target: { value: "paint" },
+    });
+    expect(
+      screen.getByRole("heading", { name: "Exterior Paint - White" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Colour: White" }))
+      .toBeInTheDocument();
+    expect(screen.getAllByText("350 / litre").length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText("100 sq ft per litre").length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole("heading", { name: "Metal Railing" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Select a region"), {
+      target: { value: "wall-1" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Assign Exterior Paint - White" }),
+    );
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(assignmentUrl, {
+        region_id: "wall-1",
+        material_id: "paint-white",
+      });
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change to Exterior Paint - Ivory" }),
+    );
+    await waitFor(() => {
+      expect(axios.put).toHaveBeenCalledWith(`${assignmentUrl}/wall-1`, {
+        material_id: "paint-ivory",
+      });
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove assignment from Main wall",
+      }),
+    );
+    await waitFor(() => {
+      expect(axios.delete).toHaveBeenCalledWith(`${assignmentUrl}/wall-1`);
+    });
+
+    fireEvent.change(screen.getByLabelText("Filter materials by category"), {
+      target: { value: "railing" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Assign Metal Railing" }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Select a region"), {
+      target: { value: "railing-1" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Assign Metal Railing" }),
+    ).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Select a region"), {
+      target: { value: "window-1" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Assign Metal Railing" }),
+    ).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("New design version name"), {
+      target: { value: "Summer" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create version" }));
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(versionsUrl, { name: "Summer" });
+    });
+    const renameInput = screen.getByLabelText("Rename design version");
+    await waitFor(() => expect(renameInput).toHaveValue("Summer"));
+    fireEvent.change(renameInput, {
+      target: { value: "Autumn" },
+    });
+    expect(renameInput).toHaveValue("Autumn");
+    fireEvent.click(screen.getByRole("button", { name: "Rename version" }));
+    await waitFor(() => {
+      expect(axios.put).toHaveBeenCalledWith(`${versionsUrl}/version-3`, {
+        name: "Autumn",
+      });
+    });
+    fireEvent.change(screen.getByLabelText("Current design version"), {
+      target: { value: "version-2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete version" }));
+    await waitFor(() => {
+      expect(axios.delete).toHaveBeenCalledWith(`${versionsUrl}/version-2`);
+    });
+    expect(window.confirm).toHaveBeenCalled();
   });
 
   it("redirects anonymous users away from the region editor", async () => {

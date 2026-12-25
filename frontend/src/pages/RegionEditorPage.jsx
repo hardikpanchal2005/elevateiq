@@ -293,9 +293,17 @@ export default function RegionEditorPage() {
               </h1>
               <p className="mt-2 text-sm text-slate-600">{project.name}</p>
             </div>
-            <p className="text-sm text-slate-500">
-              Points are saved in original image pixels.
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-sm text-slate-500">
+                Points are saved in original image pixels.
+              </p>
+              <Link
+                to={`/projects/${projectId}/design`}
+                className="rounded-lg bg-emerald-950 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900"
+              >
+                Choose materials
+              </Link>
+            </div>
           </div>
 
           {actionError && (
