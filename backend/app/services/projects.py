@@ -98,5 +98,8 @@ def delete_project(db: Session, project: Project) -> None:
     regions.delete_project_masks(project.id)
     if stored_path.exists() or stored_path.is_symlink():
         stored_path.unlink()
+    from backend.app.services import designs
+
+    designs.clear_project_designs(db, project.id)
     db.delete(project)
     db.commit()

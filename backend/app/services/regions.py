@@ -7,6 +7,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.app.models.design_assignment import DesignAssignment
 from backend.app.models.project import Project
 from backend.app.models.region import Region
 from backend.app.services import images, projects
@@ -38,6 +39,10 @@ def delete_project_masks(project_id: UUID) -> None:
 
 
 def clear_project_regions(db: Session, project_id: UUID) -> None:
+    region_ids = select(Region.id).where(Region.project_id == project_id)
+    db.execute(
+        delete(DesignAssignment).where(DesignAssignment.region_id.in_(region_ids))
+    )
     db.execute(delete(Region).where(Region.project_id == project_id))
 
 
@@ -181,6 +186,24 @@ def update_region(
 ) -> Region:
     next_type = region_type if region_type is not None else region.region_type
     next_points = points if points is not None else region.points
+    assignments = list(
+        db.scalars(
+            select(DesignAssignment).where(
+                DesignAssignment.region_id == region.id
+            )
+        )
+    )
+    if next_type in {"window", "door"} and assignments:
+        raise InvalidRegionError(
+            "A region with a material assignment cannot become a window or door."
+        )
+    if next_type != "railing" and any(
+        assignment.category == "railing"
+        for assignment in assignments
+    ):
+        raise InvalidRegionError(
+            "A region with a railing assignment must remain a railing."
+        )
     width, height = _image_dimensions(project)
     _validate_points(next_points, width, height)
     region.region_type = next_type
@@ -194,6 +217,11 @@ def update_region(
 
 def delete_region(db: Session, project: Project, region: Region) -> None:
     project_id = project.id
+    db.execute(
+        delete(DesignAssignment).where(
+            DesignAssignment.region_id == region.id
+        )
+    )
     db.delete(region)
     db.flush()
     regions = list_regions(db, project_id)

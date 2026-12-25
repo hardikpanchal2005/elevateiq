@@ -27,3 +27,5 @@ npm run dev
 Open the URL printed by Vite (usually `http://localhost:5173`). The frontend proxies `/api` requests to `http://localhost:8000`.
 
 Run frontend tests and a production build from `frontend/` with `npm test` and `npm run build`.
+
+The API seeds an idempotent material catalogue available from `GET /api/materials`. Authenticated project owners manage design versions at `/api/projects/{project_id}/design-versions`; each version supports region material assignments under `/{version_id}/assignments`. Assignment responses retain the catalogue details and rates from the time the material was assigned.
