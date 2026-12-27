@@ -10,7 +10,9 @@ from backend.app.models.design_version import DesignVersion
 from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.routes.auth import current_user
+from backend.app.schemas.estimation import EstimateRequest, EstimateResponse
 from backend.app.services import designs as design_service
+from backend.app.services import estimation as estimation_service
 from backend.app.services import previews as preview_service
 from backend.app.services.projects import get_project
 
@@ -41,6 +43,27 @@ def _design_or_404(
             detail="Design version not found",
         )
     return version
+
+
+@router.post("/{design_id}/estimate", response_model=EstimateResponse)
+def post_design_estimate(
+    project_id: UUID,
+    design_id: UUID,
+    estimate_data: EstimateRequest,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> dict:
+    project = _owned_project_or_404(db, project_id, user.id)
+    design = _design_or_404(db, project.id, design_id)
+    try:
+        return estimation_service.estimate_design(
+            db, project.id, design, estimate_data
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
 
 
 @router.post("/{design_id}/preview")

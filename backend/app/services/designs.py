@@ -4,6 +4,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from backend.app.models.assignment_estimate_setting import (
+    AssignmentEstimateSetting,
+)
 from backend.app.models.design_assignment import DesignAssignment
 from backend.app.models.design_version import DesignVersion
 from backend.app.models.material import Material
@@ -77,6 +80,14 @@ def get_assignment(
 def delete_design_version(db: Session, version: DesignVersion) -> None:
     project_id = version.project_id
     version_id = version.id
+    assignment_ids = select(DesignAssignment.id).where(
+        DesignAssignment.design_version_id == version_id
+    )
+    db.execute(
+        delete(AssignmentEstimateSetting).where(
+            AssignmentEstimateSetting.assignment_id.in_(assignment_ids)
+        )
+    )
     db.delete(version)
     db.commit()
     previews.invalidate_design_preview(project_id, version_id)
@@ -85,6 +96,14 @@ def delete_design_version(db: Session, version: DesignVersion) -> None:
 def clear_project_designs(db: Session, project_id: UUID) -> None:
     version_ids = select(DesignVersion.id).where(
         DesignVersion.project_id == project_id
+    )
+    assignment_ids = select(DesignAssignment.id).where(
+        DesignAssignment.design_version_id.in_(version_ids)
+    )
+    db.execute(
+        delete(AssignmentEstimateSetting).where(
+            AssignmentEstimateSetting.assignment_id.in_(assignment_ids)
+        )
     )
     db.execute(
         delete(DesignAssignment).where(
@@ -194,6 +213,11 @@ def update_assignment(
     )
     for key, value in values.items():
         setattr(assignment, key, value)
+    db.execute(
+        delete(AssignmentEstimateSetting).where(
+            AssignmentEstimateSetting.assignment_id == assignment.id
+        )
+    )
     db.commit()
     db.refresh(assignment)
     previews.invalidate_design_preview(project_id, version.id)
@@ -204,6 +228,11 @@ def delete_assignment(db: Session, assignment: DesignAssignment) -> None:
     version = assignment.design_version
     project_id = version.project_id
     version_id = version.id
+    db.execute(
+        delete(AssignmentEstimateSetting).where(
+            AssignmentEstimateSetting.assignment_id == assignment.id
+        )
+    )
     db.delete(assignment)
     db.commit()
     previews.invalidate_design_preview(project_id, version_id)

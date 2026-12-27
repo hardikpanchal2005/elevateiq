@@ -122,7 +122,27 @@ def test_material_catalogue_is_seeded_idempotently_with_decimal_rates(client):
         assert Decimal(str(material["material_rate"])) == Decimal(material_rate)
         assert Decimal(str(material["labour_rate"])) == Decimal(labour_rate)
         assert Decimal(str(material["wastage_percentage"])) == Decimal(wastage)
-    assert _material(first, "Wall Tiles")["description"].find("2 x 2") >= 0
+    wall_tiles = _material(first, "Wall Tiles")
+    assert Decimal(str(wall_tiles["coverage"])) == Decimal("4")
+    assert wall_tiles["description"].find("2 x 2") >= 0
+
+
+def test_seed_materials_corrects_legacy_tile_area_units(client):
+    with database.engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE materials SET coverage = '1', description = :description "
+                "WHERE name = 'Wall Tiles'"
+            ),
+            {"description": "2 x 2 ft tile; material rate is per sq ft."},
+        )
+
+    with Session(database.engine) as db:
+        seed_materials(db)
+
+    tiles = _material(client.get("/api/materials").json(), "Wall Tiles")
+    assert Decimal(str(tiles["coverage"])) == Decimal("4")
+    assert "4 sq ft per tile" in tiles["description"]
 
 
 def test_design_versions_and_region_assignments_snapshot_catalogue_rates(client):

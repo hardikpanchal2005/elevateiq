@@ -3,6 +3,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.models.design_assignment import DesignAssignment
 from backend.app.models.material import Material
 
 
@@ -59,12 +60,12 @@ _MATERIALS = [
         "Wall Tiles",
         "tile",
         "sq ft",
-        "1",
+        "4",
         "120",
         "40",
         "10",
         None,
-        "2 x 2 ft tile; material rate is per sq ft.",
+        "2 x 2 ft tile; coverage is 4 sq ft per tile and material rate is per sq ft.",
     ),
     _material(
         "Texture Finish",
@@ -114,10 +115,33 @@ _MATERIALS = [
 
 
 def seed_materials(db: Session) -> None:
-    existing_names = set(db.scalars(select(Material.name)))
+    existing_materials = {
+        material.name: material for material in db.scalars(select(Material))
+    }
     for material in _MATERIALS:
-        if material["name"] not in existing_names:
+        existing = existing_materials.get(material["name"])
+        if existing is None:
             db.add(Material(**material))
+        elif (
+            material["name"] == "Wall Tiles"
+            and existing.coverage == Decimal("1")
+            and existing.description
+            == "2 x 2 ft tile; material rate is per sq ft."
+        ):
+            existing.coverage = material["coverage"]
+            existing.description = material["description"]
+            assignments = db.scalars(
+                select(DesignAssignment).where(
+                    DesignAssignment.material_name == "Wall Tiles",
+                    DesignAssignment.category == "tile",
+                    DesignAssignment.coverage == Decimal("1"),
+                    DesignAssignment.description
+                    == "2 x 2 ft tile; material rate is per sq ft.",
+                )
+            )
+            for assignment in assignments:
+                assignment.coverage = material["coverage"]
+                assignment.description = material["description"]
     db.commit()
 
 

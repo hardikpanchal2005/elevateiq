@@ -7,9 +7,13 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.app.models.assignment_estimate_setting import (
+    AssignmentEstimateSetting,
+)
 from backend.app.models.design_assignment import DesignAssignment
 from backend.app.models.project import Project
 from backend.app.models.region import Region
+from backend.app.models.region_measurement import RegionMeasurement
 from backend.app.services import images, projects
 from backend.app.services.previews import invalidate_project_previews
 
@@ -41,8 +45,19 @@ def delete_project_masks(project_id: UUID) -> None:
 
 def clear_project_regions(db: Session, project_id: UUID) -> None:
     region_ids = select(Region.id).where(Region.project_id == project_id)
+    assignment_ids = select(DesignAssignment.id).where(
+        DesignAssignment.region_id.in_(region_ids)
+    )
+    db.execute(
+        delete(AssignmentEstimateSetting).where(
+            AssignmentEstimateSetting.assignment_id.in_(assignment_ids)
+        )
+    )
     db.execute(
         delete(DesignAssignment).where(DesignAssignment.region_id.in_(region_ids))
+    )
+    db.execute(
+        delete(RegionMeasurement).where(RegionMeasurement.region_id.in_(region_ids))
     )
     db.execute(delete(Region).where(Region.project_id == project_id))
 
@@ -220,9 +235,22 @@ def update_region(
 
 def delete_region(db: Session, project: Project, region: Region) -> None:
     project_id = project.id
+    assignment_ids = select(DesignAssignment.id).where(
+        DesignAssignment.region_id == region.id
+    )
+    db.execute(
+        delete(AssignmentEstimateSetting).where(
+            AssignmentEstimateSetting.assignment_id.in_(assignment_ids)
+        )
+    )
     db.execute(
         delete(DesignAssignment).where(
             DesignAssignment.region_id == region.id
+        )
+    )
+    db.execute(
+        delete(RegionMeasurement).where(
+            RegionMeasurement.region_id == region.id
         )
     )
     db.delete(region)
