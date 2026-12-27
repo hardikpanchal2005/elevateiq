@@ -16,6 +16,7 @@ import ProjectPage from "./pages/ProjectPage.jsx";
 
 const RegionEditorPage = lazy(() => import("./pages/RegionEditorPage.jsx"));
 const DesignPage = lazy(() => import("./pages/DesignPage.jsx"));
+const EstimatePage = lazy(() => import("./pages/EstimatePage.jsx"));
 
 function HomePage() {
   const [backendStatus, setBackendStatus] = useState("checking");
@@ -261,6 +262,24 @@ export default function App() {
                   }
                 >
                   <DesignPage />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/:projectId/designs/:designId/estimate"
+            element={
+              <ProtectedRoute>
+                <Suspense
+                  fallback={
+                    <main className="grid min-h-screen place-items-center">
+                      <p role="status" className="text-sm text-slate-600">
+                        Loading estimate…
+                      </p>
+                    </main>
+                  }
+                >
+                  <EstimatePage />
                 </Suspense>
               </ProtectedRoute>
             }

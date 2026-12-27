@@ -637,6 +637,245 @@ describe("project image upload", () => {
     });
   });
 
+  describe("design estimates", () => {
+    it("links to estimation, draws a reference, and reports INR totals", async () => {
+      setSignedIn();
+      const region = {
+        id: "wall-1",
+        project_id: project.id,
+        type: "main_wall",
+        points: [[10, 20], [210, 20], [210, 120], [10, 120]],
+        confirmed: true,
+      };
+      const assignment = {
+        id: "assignment-1",
+        region_id: region.id,
+        material_id: "paint-white",
+        material_name: "Exterior Paint - White",
+        category: "paint",
+        unit: "litre",
+        coverage: "100",
+        material_rate: "350",
+        labour_rate: "20",
+        wastage_percentage: "10",
+        colour: "White",
+        description: "Exterior paint",
+      };
+      const design = {
+        id: "version-1",
+        project_id: project.id,
+        name: "Initial",
+        assignments: [assignment],
+      };
+      const estimateUrl =
+        `/api/projects/${project.id}/designs/${design.id}/estimate`;
+      axios.get.mockImplementation((url) => {
+        if (url === "/api/auth/me") {
+          return Promise.resolve({ data: user });
+        }
+        if (url === `/api/projects/${project.id}`) {
+          return Promise.resolve({ data: project });
+        }
+        if (url === `/api/projects/${project.id}/regions`) {
+          return Promise.resolve({ data: [region] });
+        }
+        if (url === "/api/materials") {
+          return Promise.resolve({ data: [] });
+        }
+        if (url === `/api/projects/${project.id}/design-versions`) {
+          return Promise.resolve({ data: [design] });
+        }
+        if (
+          url ===
+          `/api/projects/${project.id}/design-versions/${design.id}`
+        ) {
+          return Promise.resolve({ data: design });
+        }
+        return Promise.resolve({ data: { status: "ok" } });
+      });
+      const estimateResult = {
+        lines: [
+          {
+            region_id: region.id,
+            material_name: assignment.material_name,
+            category: "paint",
+            unit: "litre",
+            material_rate_unit: "litre",
+            measurement_method: "reference_based",
+            area_sqft: "50",
+            length_ft: "0",
+            quantity: "0.55",
+            material_rate: "350",
+            labour_rate: "20",
+            material_cost: "192.5",
+            labour_cost: "1000",
+            total_cost: "1192.5",
+          },
+        ],
+        category_totals: { paint: "1192.5" },
+        grand_total: "1192.5",
+      };
+      axios.post.mockImplementation((url, request) => {
+        if (url !== estimateUrl) {
+          return Promise.resolve({ data: {} });
+        }
+        const method =
+          request.measurements[0]?.method ?? "user_measured";
+        const usingReference = method === "reference_based";
+        const materialCost = usingReference ? "192.5" : "770";
+        const labourCost = usingReference ? "1000" : "4000";
+        const total = usingReference ? "1192.5" : "4770";
+        return Promise.resolve({
+          data: {
+            ...estimateResult,
+            lines: [
+              {
+                ...estimateResult.lines[0],
+                measurement_method: method,
+                area_sqft: usingReference ? "50" : "200",
+                quantity: usingReference ? "0.55" : "2.2",
+                material_cost: materialCost,
+                labour_cost: labourCost,
+                total_cost: total,
+              },
+            ],
+            category_totals: { paint: total },
+            grand_total: total,
+          },
+        });
+      });
+
+      renderAt(`/projects/${project.id}/design`);
+
+      fireEvent.click(
+        await screen.findByRole("link", { name: "Estimate this design" }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: "Project estimate" }),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Recalculate estimate" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Add dimensions or choose the reference for Main wall.",
+      );
+      expect(axios.post).not.toHaveBeenCalledWith(
+        estimateUrl,
+        expect.anything(),
+      );
+
+      const image = screen.getByRole("img", {
+        name: "Reference measurement background",
+      });
+      Object.defineProperty(image, "naturalWidth", {
+        configurable: true,
+        value: 640,
+      });
+      Object.defineProperty(image, "naturalHeight", {
+        configurable: true,
+        value: 480,
+      });
+      fireEvent.load(image);
+      fireEvent.click(screen.getByRole("button", { name: "Draw reference line" }));
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Click two points along a known real-world distance.",
+      );
+      const canvas = screen.getByTestId("reference-canvas");
+      Object.defineProperty(canvas, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+          left: 0,
+          top: 0,
+          width: 640,
+          height: 480,
+          right: 640,
+          bottom: 480,
+        }),
+      });
+      fireEvent.click(canvas, { clientX: 0, clientY: 0 });
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Click two points along a known real-world distance.",
+      );
+      fireEvent.click(canvas, { clientX: 480, clientY: 0 });
+      expect(screen.getByText("Reference pixel length: 480 px"))
+        .toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText("Reference real length (ft)"), {
+        target: { value: "24" },
+      });
+      fireEvent.change(screen.getByLabelText("Reference plane"), {
+        target: { value: "Front wall" },
+      });
+      fireEvent.click(
+        screen.getByLabelText("Use reference for Main wall"),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Recalculate estimate" }),
+      );
+
+      await waitFor(() => {
+        expect(axios.post).toHaveBeenCalledWith(
+          estimateUrl,
+          expect.objectContaining({
+            reference: {
+              pixel_length: 480,
+              real_feet: "24",
+              plane: "Front wall",
+            },
+            measurements: [
+              {
+                region_id: region.id,
+                method: "reference_based",
+                plane: "Front wall",
+              },
+            ],
+          }),
+        );
+      });
+      expect(await screen.findAllByText("₹1,192.50")).toHaveLength(3);
+      expect(screen.getByText("Reference based")).toBeInTheDocument();
+      expect(screen.getByRole("table", { name: "Estimate details" }))
+        .toBeInTheDocument();
+      expect(screen.getByText(/3 ft door width assumption/i))
+        .toBeInTheDocument();
+
+      fireEvent.click(screen.getByLabelText("Use reference for Main wall"));
+      fireEvent.change(screen.getByLabelText("Width (ft)"), {
+        target: { value: "20" },
+      });
+      fireEvent.change(screen.getByLabelText("Height (ft)"), {
+        target: { value: "10" },
+      });
+      fireEvent.change(screen.getByLabelText("Material rate (₹)"), {
+        target: { value: "400" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Recalculate estimate" }));
+      await waitFor(() => {
+        expect(axios.post).toHaveBeenLastCalledWith(
+          estimateUrl,
+          expect.objectContaining({
+            measurements: [
+              {
+                region_id: region.id,
+                width_ft: "20",
+                height_ft: "10",
+              },
+            ],
+            assignment_overrides: [
+              expect.objectContaining({
+                region_id: region.id,
+                material_rate: "400",
+              }),
+            ],
+          }),
+        );
+      });
+      expect(
+        within(screen.getByRole("table", { name: "Estimate details" })).getByText(
+          "User measured",
+        ),
+      ).toBeInTheDocument();
+      expect(await screen.findAllByText("₹4,770.00")).toHaveLength(3);
+    });
+  });
+
   it("redirects anonymous users away from the design page", async () => {
     setAnonymous();
 

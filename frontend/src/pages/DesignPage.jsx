@@ -509,9 +509,19 @@ export default function DesignPage() {
 
           <section className="mt-6 grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-[minmax(15rem,0.8fr)_minmax(0,1.2fr)]">
             <div>
-              <h2 className="text-lg font-semibold tracking-tight text-slate-950">
-                Selected materials
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold tracking-tight text-slate-950">
+                  Selected materials
+                </h2>
+                {activeVersion && (
+                  <Link
+                    to={`/projects/${projectId}/designs/${activeVersion.id}/estimate`}
+                    className="rounded-lg bg-emerald-950 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900"
+                  >
+                    Estimate this design
+                  </Link>
+                )}
+              </div>
               {activeVersion?.assignments?.length ? (
                 <ul className="mt-3 divide-y divide-slate-100">
                   {activeVersion.assignments.map((assignment) => {
