@@ -26,7 +26,22 @@ npm run dev
 
 Open the URL printed by Vite (usually `http://localhost:5173`). The frontend proxies `/api` requests to `http://localhost:8000`.
 
-Run frontend tests and a production build from `frontend/` with `npm test` and `npm run build`.
+Run frontend unit tests and a production build from `frontend/` with `npm test` and `npm run build`. To run the register-to-PDF browser test, install Chromium once with `npx playwright install chromium`, then run `npm run test:e2e` from `frontend/`.
+
+## Deploy to Render for free
+
+Create a Render **Web Service** from this repository, select **Docker** as the runtime, and choose the **Free** instance type. Render will build the root [`Dockerfile`](./Dockerfile), which builds the frontend and runs FastAPI to serve both the API and the React app. The container listens on Render's `PORT`.
+
+Configure these environment variables in the Render service settings:
+
+- `SECRET_KEY`: a unique, randomly generated value of at least 32 characters.
+- `ENVIRONMENT`: `production` (also the container default; this enables Secure auth cookies and HSTS).
+- `VITE_DEV_ORIGIN`: the service's exact public origin, such as `https://elevateiq.onrender.com`.
+- `SAM_ENABLED`: `false` (the container does not install SAM dependencies).
+
+Do not add `.env` files or credentials to the repository or Docker image. The Docker build installs only `backend/requirements.txt`; SAM packages are kept out.
+
+Render's free web services use an ephemeral filesystem. The default SQLite database and uploaded project files are stored in the container and can be lost when the service restarts or redeploys. Durable storage requires a persistent disk or external database, which may incur a charge.
 
 The API seeds an idempotent material catalogue available from `GET /api/materials`. Authenticated project owners manage design versions at `/api/projects/{project_id}/design-versions`; each version supports region material assignments under `/{version_id}/assignments`. Assignment responses retain the catalogue details and rates from the time the material was assigned. Generate and retrieve a mask-based PNG renovation preview at `/api/projects/{project_id}/designs/{design_id}/preview` with `POST` and `GET`, respectively.
 

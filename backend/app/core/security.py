@@ -6,6 +6,12 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 
 from backend.app.core.config import get_settings
 
+FRONTEND_CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; "
+    "script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' blob: data:; connect-src 'self'"
+)
+
 
 class TrustedOriginMiddleware(BaseHTTPMiddleware):
     async def dispatch(
@@ -57,7 +63,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "camera=(), microphone=(), geolocation=()"
         )
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
+            FRONTEND_CONTENT_SECURITY_POLICY
+            if response.headers.get("content-type", "").startswith("text/html")
+            else "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
             "form-action 'none'"
         )
         if get_settings().environment.casefold() == "production":

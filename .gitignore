@@ -30,6 +30,9 @@ backend/storage/
 # Generated reports
 *.pdf
 
+# Playwright output
+frontend/test-results/
+frontend/playwright-report/
 
 # Unnecessary files
 run.txt

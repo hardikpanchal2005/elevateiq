@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy.orm import Session
@@ -20,6 +21,8 @@ from backend.app.routes.materials import router as materials_router
 from backend.app.routes.previews import router as previews_router
 from backend.app.routes.projects import router as projects_router
 from backend.app.services.materials import seed_materials
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
 @asynccontextmanager
@@ -59,3 +62,27 @@ app.include_router(materials_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(designs_router, prefix="/api")
 app.include_router(previews_router, prefix="/api")
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def serve_frontend(path: str) -> FileResponse:
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    frontend_root = FRONTEND_DIST.resolve()
+    requested_file = (frontend_root / path).resolve()
+    try:
+        requested_file.relative_to(frontend_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Not Found") from exc
+
+    if path.startswith("assets/") and not requested_file.is_file():
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not requested_file.is_file():
+        requested_file = frontend_root / "index.html"
+    if not requested_file.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="The frontend build is not available.",
+        )
+    return FileResponse(requested_file)

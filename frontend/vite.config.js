@@ -1,6 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const frontendCsp =
   "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; " +
@@ -44,5 +44,6 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./src/test-setup.js",
+    exclude: [...configDefaults.exclude, "e2e/**"],
   },
 });

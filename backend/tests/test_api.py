@@ -37,6 +37,35 @@ def test_api_responses_include_security_headers(client):
     )
 
 
+def test_frontend_routes_fall_back_to_built_app(client, tmp_path, monkeypatch):
+    from backend.app import main
+
+    frontend_dist = tmp_path / "frontend" / "dist"
+    frontend_dist.mkdir(parents=True)
+    (frontend_dist / "index.html").write_text(
+        "<html><div id=\"root\"></div></html>", encoding="utf-8"
+    )
+    (frontend_dist / "assets").mkdir()
+    (frontend_dist / "assets" / "app.js").write_text(
+        "console.log('built app')", encoding="utf-8"
+    )
+    monkeypatch.setattr(main, "FRONTEND_DIST", frontend_dist, raising=False)
+
+    page = client.get("/projects/example/design")
+    asset = client.get("/assets/app.js")
+    missing_api = client.get("/api/not-a-route")
+
+    assert page.status_code == 200
+    assert '<div id="root"></div>' in page.text
+    assert page.headers["content-security-policy"].startswith(
+        "default-src 'self'"
+    )
+    assert asset.status_code == 200
+    assert asset.text == "console.log('built app')"
+    assert missing_api.status_code == 404
+    assert missing_api.json() == {"detail": "Not Found"}
+
+
 def test_hsts_is_enabled_only_in_production(monkeypatch):
     monkeypatch.setenv("SECRET_KEY", "test-only-secret-key-with-at-least-32-chars")
     monkeypatch.setenv("ENVIRONMENT", "production")
