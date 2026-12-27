@@ -597,7 +597,10 @@ describe("project image upload", () => {
       fireEvent.click(screen.getByRole("button", { name: "Generate preview" }));
 
       await waitFor(() => {
-        expect(axios.post).toHaveBeenCalledWith(previewUrl);
+        expect(axios.post).toHaveBeenCalledWith(previewUrl, {
+          use_ai: false,
+          consent: false,
+        });
       });
       expect(await screen.findByRole("img", { name: "Original exterior" }))
         .toHaveAttribute("src", `/api/projects/${project.id}/image`);
@@ -634,6 +637,33 @@ describe("project image upload", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("Preview failed.");
       expect(screen.getByRole("button", { name: "Generate preview" }))
         .toBeEnabled();
+    });
+
+    it("requires explicit consent before requesting an AI preview", async () => {
+      mockDesignPage();
+      axios.post.mockResolvedValue({ data: {} });
+
+      renderAt(`/projects/${project.id}/design`);
+
+      const aiToggle = await screen.findByRole("checkbox", {
+        name: "Use optional AI preview",
+      });
+      fireEvent.click(aiToggle);
+      const consent = screen.getByRole("checkbox", {
+        name: /sending my project photo to cloudflare/i,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Generate preview" }));
+
+      expect(axios.post).not.toHaveBeenCalled();
+      fireEvent.click(consent);
+      fireEvent.click(screen.getByRole("button", { name: "Generate preview" }));
+
+      await waitFor(() => {
+        expect(axios.post).toHaveBeenCalledWith(previewUrl, {
+          use_ai: true,
+          consent: true,
+        });
+      });
     });
   });
 

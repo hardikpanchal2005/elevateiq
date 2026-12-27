@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     app_name: str = "ElevateIQ API"
     database_url: str = DEFAULT_DATABASE_URL
     secret_key: SecretStr = SecretStr("")
+    cf_account_id: str | None = None
+    cf_api_token: SecretStr | None = None
     environment: str = "development"
     vite_dev_origin: str = "http://localhost:5173"
 

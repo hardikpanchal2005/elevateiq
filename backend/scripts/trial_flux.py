@@ -38,7 +38,12 @@ def load_and_resize_image(image_path: Path) -> Image.Image:
 
 
 def request_redesign(
-    image_path: Path, account_id: str, api_token: str
+    image_path: Path,
+    account_id: str,
+    api_token: str,
+    *,
+    prompt: str = PROMPT,
+    timeout: float = 30.0,
 ) -> bytes:
     image = load_and_resize_image(image_path)
     image_buffer = BytesIO()
@@ -51,7 +56,7 @@ def request_redesign(
     response = httpx.post(
         endpoint,
         headers={"Authorization": f"Bearer {api_token}"},
-        data={"prompt": PROMPT},
+        data={"prompt": prompt},
         files={
             "input_image_0": (
                 f"{image_path.stem}.png",
@@ -59,7 +64,7 @@ def request_redesign(
                 "image/png",
             )
         },
-        timeout=120.0,
+        timeout=timeout,
     )
     response.raise_for_status()
 

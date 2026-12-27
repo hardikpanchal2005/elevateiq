@@ -79,7 +79,11 @@ export default function DesignPage() {
   const [previewError, setPreviewError] = useState("");
   const [previewVersionId, setPreviewVersionId] = useState("");
   const [previewRevision, setPreviewRevision] = useState(0);
+  const [previewMode, setPreviewMode] = useState("");
+  const [previewNotice, setPreviewNotice] = useState("");
   const [comparisonPosition, setComparisonPosition] = useState(50);
+  const [useAiPreview, setUseAiPreview] = useState(false);
+  const [aiConsent, setAiConsent] = useState(false);
   const [working, setWorking] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -97,6 +101,10 @@ export default function DesignPage() {
     setPreviewError("");
     setPreviewVersionId("");
     setPreviewRevision(0);
+    setPreviewMode("");
+    setPreviewNotice("");
+    setUseAiPreview(false);
+    setAiConsent(false);
     setComparisonPosition(50);
     setWorking("");
     Promise.all([
@@ -274,6 +282,8 @@ export default function DesignPage() {
       );
       setPreviewError("");
       setPreviewVersionId("");
+      setPreviewMode("");
+      setPreviewNotice("");
     } catch (error) {
       setActionError(getErrorMessage(error, "Unable to assign this material."));
     } finally {
@@ -305,6 +315,8 @@ export default function DesignPage() {
       );
       setPreviewError("");
       setPreviewVersionId("");
+      setPreviewMode("");
+      setPreviewNotice("");
     } catch (error) {
       setActionError(getErrorMessage(error, "Unable to remove this assignment."));
     } finally {
@@ -318,12 +330,20 @@ export default function DesignPage() {
     }
     setPreviewError("");
     setPreviewVersionId("");
+    setPreviewMode("");
+    setPreviewNotice("");
     setWorking("preview");
     try {
-      await api.post(
+      const { headers } = await api.post(
         `/api/projects/${projectId}/designs/${activeVersion.id}/preview`,
+        {
+          use_ai: useAiPreview,
+          consent: useAiPreview && aiConsent,
+        },
       );
       setPreviewVersionId(activeVersion.id);
+      setPreviewMode(headers?.["x-preview-mode"] ?? "opencv");
+      setPreviewNotice(headers?.["x-preview-notice"] ?? "");
       setPreviewRevision((current) => current + 1);
     } catch (error) {
       setPreviewError(getErrorMessage(error, "Unable to generate preview."));
@@ -575,11 +595,49 @@ export default function DesignPage() {
                 <button
                   type="button"
                   onClick={generatePreview}
-                  disabled={!activeVersion || Boolean(working)}
+                  disabled={
+                    !activeVersion ||
+                    Boolean(working) ||
+                    (useAiPreview && !aiConsent)
+                  }
                   className="rounded-lg bg-emerald-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {working === "preview" ? "Generating preview…" : "Generate preview"}
                 </button>
+              </div>
+              <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-3">
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={useAiPreview}
+                    onChange={(event) => {
+                      setUseAiPreview(event.target.checked);
+                      setAiConsent(false);
+                    }}
+                    className="accent-emerald-900"
+                  />
+                  Use optional AI preview
+                </label>
+                {useAiPreview && (
+                  <div className="space-y-2">
+                    <p className="text-xs leading-5 text-slate-600">
+                      Your project photo will be sent to Cloudflare for AI
+                      processing. AI previews are limited to three per day.
+                    </p>
+                    <label className="flex items-start gap-2 text-sm text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={aiConsent}
+                        onChange={(event) =>
+                          setAiConsent(event.target.checked)
+                        }
+                        className="mt-1 accent-emerald-900"
+                      />
+                      I consent to sending my project photo to Cloudflare for
+                      AI processing.
+                    </label>
+                  </div>
+                )}
               </div>
               {working === "preview" && (
                 <p role="status" className="mt-3 text-sm text-slate-600">
@@ -594,8 +652,18 @@ export default function DesignPage() {
                   {previewError}
                 </p>
               )}
+              {previewNotice && (
+                <p role="status" className="mt-3 text-sm text-amber-800">
+                  {previewNotice}
+                </p>
+              )}
               {activeVersion && previewVersionId === activeVersion.id && (
                 <div className="mt-4">
+                  <p className="mb-2 text-sm font-medium text-emerald-900">
+                    {previewMode === "ai"
+                      ? "AI renovation preview"
+                      : "Material preview"}
+                  </p>
                   <div className="relative mx-auto max-w-4xl overflow-hidden rounded-xl bg-slate-100">
                     <img
                       src={`/api/projects/${projectId}/image`}

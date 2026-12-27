@@ -1,16 +1,24 @@
+from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import cv2
+import httpx
 import numpy as np
-from sqlalchemy import select
+from PIL import Image, UnidentifiedImageError
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.app.core.config import get_settings
+from backend.app.models.ai_preview_usage import AIPreviewUsage
 from backend.app.models.design_assignment import DesignAssignment
 from backend.app.models.design_version import DesignVersion
 from backend.app.models.project import Project
 from backend.app.models.region import Region
 from backend.app.services import images, projects
+from backend.scripts import trial_flux
 
 _PAINT_RGB = {
     "white": (245, 245, 245),
@@ -20,6 +28,8 @@ _PAINT_RGB = {
     "charcoal": (54, 69, 79),
     "terracotta": (226, 114, 91),
 }
+AI_PREVIEW_DAILY_LIMIT = 3
+AI_PREVIEW_TIMEOUT_SECONDS = 30
 
 
 class ProjectImageMissingError(ValueError):
@@ -27,6 +37,14 @@ class ProjectImageMissingError(ValueError):
 
 
 class PreviewMaskMissingError(ValueError):
+    pass
+
+
+class AIPreviewUnavailableError(RuntimeError):
+    pass
+
+
+class AIPreviewLimitError(ValueError):
     pass
 
 
@@ -42,14 +60,20 @@ def get_preview_path(project_id: UUID, design_id: UUID) -> Path:
     return _preview_directory(project_id) / f"{design_id}.png"
 
 
+def get_ai_preview_cache_path(project_id: UUID, design_id: UUID) -> Path:
+    return _preview_directory(project_id) / f"{design_id}.ai.png"
+
+
 def invalidate_design_preview(project_id: UUID, design_id: UUID) -> None:
     preview_path = get_preview_path(project_id, design_id)
-    if preview_path.parent.parent.is_symlink():
+    ai_preview_path = get_ai_preview_cache_path(project_id, design_id)
+    if preview_path.parent.is_symlink() or preview_path.parent.parent.is_symlink():
         raise OSError("Project preview storage must not be a symbolic link.")
-    if preview_path.is_symlink():
-        preview_path.unlink()
-    elif preview_path.exists():
-        preview_path.unlink()
+    for path in (preview_path, ai_preview_path):
+        if path.is_symlink():
+            path.unlink()
+        elif path.exists():
+            path.unlink()
     directory = preview_path.parent
     if directory.exists() and not any(directory.iterdir()):
         directory.rmdir()
@@ -160,16 +184,12 @@ def _apply_assignment(
         image[mask, :3] = texture[mask]
 
 
-def generate_preview(
-    db: Session, project: Project, version: DesignVersion
-) -> Path:
-    image_path = images.get_project_image_path(project)
-    if image_path is None:
-        raise ProjectImageMissingError("Project image not found.")
-    source = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
-    if source is None or source.ndim != 3 or source.shape[2] not in {3, 4}:
-        raise ProjectImageMissingError("Project image could not be read.")
-
+def _assignments_with_masks(
+    db: Session,
+    project: Project,
+    version: DesignVersion,
+    shape: tuple[int, int],
+) -> list[tuple[DesignAssignment, Region, np.ndarray]]:
     assignments = list(
         db.execute(
             select(DesignAssignment, Region)
@@ -178,8 +198,6 @@ def generate_preview(
             .order_by(DesignAssignment.created_at, DesignAssignment.id)
         )
     )
-    image = source.copy()
-    shape = source.shape[:2]
     opening_regions = list(
         db.scalars(
             select(Region).where(
@@ -192,6 +210,7 @@ def generate_preview(
         _region_mask(project.id, region.id, shape)
         for region in opening_regions
     ]
+    result = []
     for assignment, region in assignments:
         if region.region_type in {"window", "door"}:
             continue
@@ -199,23 +218,231 @@ def generate_preview(
         if region.region_type == "main_wall":
             for opening in openings:
                 mask &= ~opening
+        result.append((assignment, region, mask))
+    return result
+
+
+def _load_source_image(project: Project) -> tuple[Path, np.ndarray]:
+    image_path = images.get_project_image_path(project)
+    if image_path is None:
+        raise ProjectImageMissingError("Project image not found.")
+    source = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
+    if source is None or source.ndim != 3 or source.shape[2] not in {3, 4}:
+        raise ProjectImageMissingError("Project image could not be read.")
+    return image_path, source
+
+
+def _store_preview(
+    project_id: UUID, design_id: UUID, content: bytes, *, ai_cache: bool = False
+) -> Path:
+    preview_path = (
+        get_ai_preview_cache_path(project_id, design_id)
+        if ai_cache
+        else get_preview_path(project_id, design_id)
+    )
+    directory = preview_path.parent
+    if directory.is_symlink() or directory.parent.is_symlink():
+        raise OSError("Project preview storage must not be a symbolic link.")
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = directory / f".{preview_path.name}.{uuid4().hex}.tmp"
+    try:
+        with temporary.open("xb") as preview_file:
+            preview_file.write(content)
+        temporary.replace(preview_path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+    return preview_path
+
+
+def _assignment_prompt(
+    assignments: list[tuple[DesignAssignment, Region, np.ndarray]],
+) -> str:
+    lines = [
+        f"- {region.region_type.replace('_', ' ')}: "
+        f"{assignment.category} - {assignment.material_name}"
+        + (f", colour {assignment.colour}" if assignment.colour else "")
+        for assignment, region, _ in assignments
+    ]
+    if not lines:
+        raise ValueError("Assign a material before generating an AI preview.")
+    return (
+        "Create a photorealistic exterior renovation preview. Apply only these "
+        "materials to their corresponding marked regions:\n"
+        + "\n".join(lines)
+        + "\nPreserve the house structure, geometry, windows, doors, and every "
+        "unassigned area exactly as shown."
+    )
+
+
+def _consume_ai_preview_quota(db: Session, user_id: UUID) -> bool:
+    usage_date = datetime.now(timezone.utc).date()
+    usage = db.get(AIPreviewUsage, (user_id, usage_date))
+    if usage is not None:
+        result = db.execute(
+            update(AIPreviewUsage)
+            .where(
+                AIPreviewUsage.user_id == user_id,
+                AIPreviewUsage.usage_date == usage_date,
+                AIPreviewUsage.request_count < AI_PREVIEW_DAILY_LIMIT,
+            )
+            .values(request_count=AIPreviewUsage.request_count + 1)
+        )
+        db.commit()
+        return result.rowcount == 1
+
+    db.add(
+        AIPreviewUsage(
+            user_id=user_id,
+            usage_date=usage_date,
+            request_count=1,
+        )
+    )
+    try:
+        db.commit()
+        return True
+    except IntegrityError:
+        db.rollback()
+
+    result = db.execute(
+        update(AIPreviewUsage)
+        .where(
+            AIPreviewUsage.user_id == user_id,
+            AIPreviewUsage.usage_date == usage_date,
+            AIPreviewUsage.request_count < AI_PREVIEW_DAILY_LIMIT,
+        )
+        .values(request_count=AIPreviewUsage.request_count + 1)
+    )
+    db.commit()
+    return result.rowcount == 1
+
+
+def _cached_ai_preview(path: Path) -> bytes | None:
+    if path.parent.is_symlink() or path.parent.parent.is_symlink():
+        raise OSError("Project preview storage must not be a symbolic link.")
+    if path.is_symlink():
+        raise OSError("Project preview storage must not be a symbolic link.")
+    if not path.is_file():
+        return None
+    content = path.read_bytes()
+    try:
+        with Image.open(BytesIO(content)) as cached:
+            cached.verify()
+    except (
+        Image.DecompressionBombError,
+        OSError,
+        UnidentifiedImageError,
+        ValueError,
+    ):
+        path.unlink()
+        return None
+    return content
+
+
+def generate_ai_preview(
+    db: Session, project: Project, version: DesignVersion, user_id: UUID
+) -> Path:
+    image_path, source = _load_source_image(project)
+    assignments = _assignments_with_masks(
+        db, project, version, source.shape[:2]
+    )
+    prompt = _assignment_prompt(assignments)
+    ai_cache_path = get_ai_preview_cache_path(project.id, version.id)
+    cached = _cached_ai_preview(ai_cache_path)
+    if cached is not None:
+        return _store_preview(project.id, version.id, cached)
+
+    settings = get_settings()
+    account_id = (settings.cf_account_id or "").strip()
+    api_token = (
+        settings.cf_api_token.get_secret_value().strip()
+        if settings.cf_api_token
+        else ""
+    )
+    if not account_id or not api_token:
+        raise AIPreviewUnavailableError
+    if not _consume_ai_preview_quota(db, user_id):
+        raise AIPreviewLimitError
+
+    try:
+        generated_bytes = trial_flux.request_redesign(
+            image_path,
+            account_id,
+            api_token,
+            prompt=prompt,
+            timeout=AI_PREVIEW_TIMEOUT_SECONDS,
+        )
+        with Image.open(BytesIO(generated_bytes)) as generated:
+            if generated.width * generated.height > images.MAX_IMAGE_PIXELS:
+                raise AIPreviewUnavailableError
+            generated_rgb = generated.convert("RGB").resize(
+                (source.shape[1], source.shape[0]),
+                Image.Resampling.LANCZOS,
+            )
+            generated_bgr = np.asarray(generated_rgb)[:, :, ::-1].copy()
+    except AIPreviewUnavailableError:
+        raise
+    except (
+        Image.DecompressionBombError,
+        httpx.HTTPError,
+        OSError,
+        RuntimeError,
+        UnidentifiedImageError,
+        ValueError,
+    ) as exc:
+        raise AIPreviewUnavailableError from exc
+
+    image = source.copy()
+    for _, _, mask in assignments:
+        image[mask, :3] = generated_bgr[mask]
+    success, encoded = cv2.imencode(".png", image)
+    if not success:
+        raise AIPreviewUnavailableError
+
+    content = encoded.tobytes()
+    _store_preview(project.id, version.id, content, ai_cache=True)
+    return _store_preview(project.id, version.id, content)
+
+
+def generate_selected_preview(
+    db: Session,
+    project: Project,
+    version: DesignVersion,
+    user_id: UUID,
+    *,
+    use_ai: bool,
+) -> tuple[Path, str, str | None]:
+    if not use_ai:
+        return generate_preview(db, project, version), "opencv", None
+    try:
+        return (
+            generate_ai_preview(db, project, version, user_id),
+            "ai",
+            None,
+        )
+    except AIPreviewLimitError:
+        raise
+    except AIPreviewUnavailableError:
+        return (
+            generate_preview(db, project, version),
+            "opencv",
+            "AI preview unavailable; showing the material preview instead.",
+        )
+
+
+def generate_preview(
+    db: Session, project: Project, version: DesignVersion
+) -> Path:
+    _, source = _load_source_image(project)
+    image = source.copy()
+    assignments = _assignments_with_masks(
+        db, project, version, source.shape[:2]
+    )
+    for assignment, _, mask in assignments:
         _apply_assignment(image, mask, assignment.category, assignment.colour)
 
     success, encoded = cv2.imencode(".png", image)
     if not success:
         raise OSError("Design preview could not be encoded.")
 
-    preview_path = get_preview_path(project.id, version.id)
-    directory = preview_path.parent
-    if directory.is_symlink() or directory.parent.is_symlink():
-        raise OSError("Project preview storage must not be a symbolic link.")
-    directory.mkdir(parents=True, exist_ok=True)
-    temporary = directory / f".{version.id}.{uuid4().hex}.tmp"
-    try:
-        with temporary.open("xb") as preview_file:
-            preview_file.write(encoded.tobytes())
-        temporary.replace(preview_path)
-    except OSError:
-        temporary.unlink(missing_ok=True)
-        raise
-    return preview_path
+    return _store_preview(project.id, version.id, encoded.tobytes())

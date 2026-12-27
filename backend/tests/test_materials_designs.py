@@ -1,6 +1,8 @@
 from decimal import Decimal
 from io import BytesIO
+from uuid import UUID
 
+import httpx
 import numpy as np
 from PIL import Image
 import pytest
@@ -9,6 +11,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.app.core import database
+from backend.app.core.config import get_settings
+from backend.app.services import previews as preview_service
 from backend.app.services import projects as project_service
 from backend.app.services.materials import seed_materials
 from backend.app.services.reports import _paragraph, _pdf_text
@@ -429,6 +433,167 @@ def test_preview_preserves_unassigned_and_excluded_window_pixels(client):
     fetched = client.get(preview_url)
     assert fetched.status_code == 200
     assert fetched.content == generated.content
+
+
+def test_ai_preview_requires_consent_and_composites_only_assigned_masks(
+    client, monkeypatch
+):
+    _register(client)
+    project = _create_project(client)
+    wall = _create_region(client, project["id"], "main_wall")
+    version = _create_version(client, project["id"])
+    paint = _material(
+        client.get("/api/materials").json(), "Exterior Paint - White"
+    )
+    assignment = client.post(
+        f"/api/projects/{project['id']}/design-versions/"
+        f"{version['id']}/assignments",
+        json={"region_id": wall["id"], "material_id": paint["id"]},
+        headers={"Origin": _ORIGIN},
+    )
+    assert assignment.status_code == 201
+    monkeypatch.setenv("CF_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CF_API_TOKEN", "test-token")
+    get_settings.cache_clear()
+    generated = BytesIO()
+    Image.new("RGB", (511, 383), (0, 255, 0)).save(generated, format="PNG")
+    calls = []
+
+    def mock_request_redesign(
+        image_path, account_id, api_token, *, prompt, timeout
+    ):
+        calls.append(prompt)
+        assert account_id == "test-account"
+        assert api_token == "test-token"
+        assert timeout == 30
+        assert "Exterior Paint - White" in prompt
+        assert "main wall" in prompt
+        return generated.getvalue()
+
+    monkeypatch.setattr(
+        preview_service.trial_flux, "request_redesign", mock_request_redesign
+    )
+    url = _preview_url(project["id"], version["id"])
+
+    missing_consent = client.post(url, json={"use_ai": True, "consent": False})
+    assert missing_consent.status_code == 400
+    assert calls == []
+
+    response = client.post(url, json={"use_ai": True, "consent": True})
+    assert response.status_code == 200
+    assert response.headers["x-preview-mode"] == "ai"
+    original = _decode_png(
+        client.get(f"/api/projects/{project['id']}/image").content
+    )
+    preview = _decode_png(response.content)
+    assigned_mask = np.zeros(original.shape[:2], dtype=bool)
+    assigned_mask[1:21, 1:21] = True
+    assert preview.shape == original.shape
+    assert np.array_equal(preview[~assigned_mask], original[~assigned_mask])
+    assert np.array_equal(preview[2:19, 2:19], np.full((17, 17, 3), (0, 255, 0)))
+
+    cached = client.post(url, json={"use_ai": True, "consent": True})
+    assert cached.content == response.content
+    assert len(calls) == 1
+    assert client.get(url).content == response.content
+    cache_path = preview_service.get_ai_preview_cache_path(
+        UUID(project["id"]), UUID(version["id"])
+    )
+    assert cache_path.is_file()
+    terracotta = _material(
+        client.get("/api/materials").json(), "Exterior Paint - Terracotta"
+    )
+    updated = client.put(
+        f"/api/projects/{project['id']}/design-versions/"
+        f"{version['id']}/assignments/{wall['id']}",
+        json={"material_id": terracotta["id"]},
+        headers={"Origin": _ORIGIN},
+    )
+    assert updated.status_code == 200
+    assert not cache_path.exists()
+
+
+def test_ai_preview_uses_opencv_fallback_for_provider_timeout(client, monkeypatch):
+    _register(client)
+    project = _create_project(client)
+    wall = _create_region(client, project["id"], "main_wall")
+    version = _create_version(client, project["id"])
+    paint = _material(
+        client.get("/api/materials").json(), "Exterior Paint - White"
+    )
+    client.post(
+        f"/api/projects/{project['id']}/design-versions/"
+        f"{version['id']}/assignments",
+        json={"region_id": wall["id"], "material_id": paint["id"]},
+        headers={"Origin": _ORIGIN},
+    )
+    monkeypatch.setenv("CF_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CF_API_TOKEN", "test-token")
+    get_settings.cache_clear()
+
+    def timeout(*args, **kwargs):
+        raise httpx.TimeoutException("sensitive provider detail")
+
+    monkeypatch.setattr(preview_service.trial_flux, "request_redesign", timeout)
+
+    response = client.post(
+        _preview_url(project["id"], version["id"]),
+        json={"use_ai": True, "consent": True},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["x-preview-mode"] == "opencv"
+    assert "AI preview unavailable" in response.headers["x-preview-notice"]
+    assert b"sensitive provider detail" not in response.content
+
+
+def test_ai_preview_daily_limit_is_enforced_per_user(client, monkeypatch):
+    _register(client)
+    project = _create_project(client)
+    wall = _create_region(client, project["id"], "main_wall")
+    paint = _material(
+        client.get("/api/materials").json(), "Exterior Paint - White"
+    )
+    monkeypatch.setenv("CF_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CF_API_TOKEN", "test-token")
+    get_settings.cache_clear()
+    generated = BytesIO()
+    Image.new("RGB", (511, 383), (0, 255, 0)).save(generated, format="PNG")
+    calls = []
+
+    def mock_request_redesign(*args, **kwargs):
+        calls.append(kwargs["prompt"])
+        return generated.getvalue()
+
+    monkeypatch.setattr(
+        preview_service.trial_flux,
+        "request_redesign",
+        mock_request_redesign,
+    )
+    responses = []
+    for index in range(4):
+        version = _create_version(client, project["id"], f"Design {index}")
+        assignment = client.post(
+            f"/api/projects/{project['id']}/design-versions/"
+            f"{version['id']}/assignments",
+            json={"region_id": wall["id"], "material_id": paint["id"]},
+            headers={"Origin": _ORIGIN},
+        )
+        assert assignment.status_code == 201
+        responses.append(
+            client.post(
+                _preview_url(project["id"], version["id"]),
+                json={"use_ai": True, "consent": True},
+            )
+        )
+
+    assert [response.status_code for response in responses] == [
+        200,
+        200,
+        200,
+        429,
+    ]
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize(
