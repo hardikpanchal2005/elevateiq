@@ -6,6 +6,7 @@ from fastapi import (
     Depends,
     File,
     HTTPException,
+    Request,
     Response,
     UploadFile,
     status,
@@ -13,14 +14,22 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from backend.app.core.config import get_settings
 from backend.app.core.database import get_db
 from backend.app.models.project import Project
 from backend.app.models.region import Region
 from backend.app.models.user import User
-from backend.app.routes.auth import current_user
+from backend.app.routes.auth import current_user, limiter
 from backend.app.schemas.image import ProjectImageResponse
 from backend.app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
-from backend.app.schemas.region import RegionCreate, RegionResponse, RegionUpdate
+from backend.app.schemas.region import (
+    RegionCreate,
+    RegionResponse,
+    RegionUpdate,
+    SAMSelectionRequest,
+    SAMSelectionResponse,
+    SAMStatusResponse,
+)
 from backend.app.services.images import (
     ImageTooLargeError,
     InvalidImageError,
@@ -38,6 +47,7 @@ from backend.app.services.projects import (
     update_project,
 )
 from backend.app.services import regions as region_service
+from backend.app.services import sam as sam_service
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 DbSession = Annotated[Session, Depends(get_db)]
@@ -196,6 +206,59 @@ def get_project_regions(
 ) -> list[Region]:
     project = owned_project_or_404(db, project_id, user.id)
     return region_service.list_regions(db, project.id)
+
+
+@router.get(
+    "/{project_id}/regions/sam-status",
+    response_model=SAMStatusResponse,
+)
+def get_sam_status(
+    project_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> SAMStatusResponse:
+    owned_project_or_404(db, project_id, user.id)
+    return SAMStatusResponse(enabled=get_settings().sam_enabled)
+
+
+@router.post(
+    "/{project_id}/regions/sam-selection",
+    response_model=SAMSelectionResponse,
+)
+@limiter.limit("5/minute")
+def post_sam_selection(
+    request: Request,
+    project_id: UUID,
+    selection: SAMSelectionRequest,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> SAMSelectionResponse:
+    project = owned_project_or_404(db, project_id, user.id)
+    if not get_settings().sam_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="SAM region assistance is disabled.",
+        )
+    try:
+        points = sam_service.suggest_region_polygon(
+            project, selection.x, selection.y
+        )
+    except sam_service.SAMImageMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except sam_service.SAMSelectionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except sam_service.SAMModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="SAM assistance is unavailable. You can draw the region manually.",
+        ) from exc
+    return SAMSelectionResponse(points=points)
 
 
 @router.post(

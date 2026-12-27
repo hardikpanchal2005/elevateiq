@@ -1,11 +1,14 @@
 from io import BytesIO
 from pathlib import Path
+from contextlib import nullcontext
 
 import cv2
 import numpy as np
 from PIL import Image
 
+from backend.app.core.config import get_settings
 from backend.app.services import projects as project_service
+from backend.app.services import sam as sam_service
 
 
 _ORIGIN = "http://localhost:5173"
@@ -63,6 +66,154 @@ def _read_mask(storage_root: Path, project_id: str, region_id: str) -> np.ndarra
     assert mask is not None
     assert mask.shape == (480, 640)
     return mask
+
+
+def test_sam_click_returns_simplified_polygon_from_best_mocked_mask(
+    client, tmp_path, monkeypatch
+):
+    storage_root = tmp_path / "storage"
+    storage_root.mkdir()
+    monkeypatch.setattr(project_service, "STORAGE_ROOT", storage_root)
+    monkeypatch.setenv("SAM_ENABLED", "true")
+    get_settings.cache_clear()
+    _register(client)
+    project = _create_project(client)
+    _upload_image(client, project["id"])
+    masks = np.zeros((1, 3, 480, 640), dtype=np.uint8)
+    masks[0, 0, 50:70, 50:70] = 1
+    masks[0, 1, 100:200, 120:240] = 1
+    masks[0, 2, 300:320, 300:320] = 1
+    processor = _FakeProcessor(masks)
+    monkeypatch.setattr(
+        sam_service,
+        "_load_sam_components",
+        lambda: _sam_components(processor),
+    )
+
+    response = client.post(
+        f"/api/projects/{project['id']}/regions/sam-selection",
+        json={"x": 150, "y": 150},
+    )
+
+    assert response.status_code == 200
+    points = response.json()["points"]
+    assert len(points) == 4
+    assert {x for x, _ in points} == {120, 239}
+    assert {y for _, y in points} == {100, 199}
+    assert processor.call == (
+        (640, 480),
+        [[[[150, 150]]]],
+        [[[1]]],
+        "pt",
+    )
+
+
+def test_sam_selection_is_hidden_when_disabled_and_checks_ownership(
+    client, tmp_path, monkeypatch
+):
+    storage_root = tmp_path / "storage"
+    storage_root.mkdir()
+    monkeypatch.setattr(project_service, "STORAGE_ROOT", storage_root)
+    _register(client)
+    project = _create_project(client)
+    _upload_image(client, project["id"])
+    monkeypatch.setenv("SAM_ENABLED", "false")
+    get_settings.cache_clear()
+    project_url = f"/api/projects/{project['id']}/regions"
+    assert client.get(f"{project_url}/sam-status").json() == {"enabled": False}
+    disabled = client.post(
+        f"{project_url}/sam-selection", json={"x": 10, "y": 10}
+    )
+    assert disabled.status_code == 404
+
+    monkeypatch.setenv("SAM_ENABLED", "true")
+    get_settings.cache_clear()
+    client.cookies.clear()
+    _register(client, "other@example.com")
+    assert client.get(f"{project_url}/sam-status").status_code == 404
+    assert (
+        client.post(
+            f"{project_url}/sam-selection", json={"x": 10, "y": 10}
+        ).status_code
+        == 404
+    )
+
+
+def test_sam_selection_endpoint_is_rate_limited(client, tmp_path, monkeypatch):
+    storage_root = tmp_path / "storage"
+    storage_root.mkdir()
+    monkeypatch.setattr(project_service, "STORAGE_ROOT", storage_root)
+    monkeypatch.setenv("SAM_ENABLED", "true")
+    get_settings.cache_clear()
+    _register(client)
+    project = _create_project(client)
+    _upload_image(client, project["id"])
+    monkeypatch.setattr(
+        sam_service,
+        "suggest_region_polygon",
+        lambda project, x, y: [[10, 10], [20, 10], [20, 20], [10, 20]],
+    )
+    url = f"/api/projects/{project['id']}/regions/sam-selection"
+
+    responses = [
+        client.post(url, json={"x": 15, "y": 15})
+        for _ in range(11)
+    ]
+
+    assert [response.status_code for response in responses] == [
+        *([200] * 5),
+        *([429] * 6),
+    ]
+
+
+class _FakeInputs(dict):
+    def to(self, device):
+        assert device == "cpu"
+        return self
+
+
+class _FakeTensor:
+    def cpu(self):
+        return self
+
+
+class _FakeProcessor:
+    def __init__(self, masks):
+        self.masks = masks
+        self.call = None
+
+    def __call__(
+        self, *, images, input_points, input_labels, return_tensors
+    ):
+        self.call = (images.size, input_points, input_labels, return_tensors)
+        return _FakeInputs(
+            original_sizes=[(images.height, images.width)]
+        )
+
+    def post_process_masks(self, pred_masks, original_sizes):
+        assert isinstance(pred_masks, _FakeTensor)
+        assert original_sizes == [(480, 640)]
+        return [self.masks]
+
+
+class _FakeModel:
+    def __call__(self, **inputs):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            pred_masks=_FakeTensor(),
+            iou_scores=np.asarray([[0.1, 0.9, 0.2]]),
+        )
+
+
+class _FakeTorch:
+    @staticmethod
+    def no_grad():
+        return nullcontext()
+
+
+def _sam_components(processor):
+    return _FakeModel(), processor, _FakeTorch()
 
 
 def test_region_masks_match_exact_pixels_and_window_is_removed_from_wall(

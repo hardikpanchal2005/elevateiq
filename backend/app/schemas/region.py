@@ -39,6 +39,19 @@ class RegionUpdate(BaseModel):
         return self
 
 
+class SAMSelectionRequest(BaseModel):
+    x: Annotated[StrictInt, Field(ge=0)]
+    y: Annotated[StrictInt, Field(ge=0)]
+
+
+class SAMSelectionResponse(BaseModel):
+    points: Points
+
+
+class SAMStatusResponse(BaseModel):
+    enabled: bool
+
+
 class RegionResponse(BaseModel):
     model_config = {"from_attributes": True}
 

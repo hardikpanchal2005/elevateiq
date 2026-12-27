@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     secret_key: SecretStr = SecretStr("")
     cf_account_id: str | None = None
     cf_api_token: SecretStr | None = None
+    sam_enabled: bool = False
     environment: str = "development"
     vite_dev_origin: str = "http://localhost:5173"
 

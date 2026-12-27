@@ -1208,9 +1208,30 @@ describe("project image upload", () => {
       if (url === `/api/projects/${project.id}/regions`) {
         return Promise.resolve({ data: [] });
       }
+      if (url === `/api/projects/${project.id}/regions/sam-status`) {
+        return Promise.resolve({ data: { enabled: true } });
+      }
       return Promise.resolve({ data: { status: "ok" } });
     });
-    axios.post.mockResolvedValueOnce({ data: savedRegion });
+    axios.post.mockImplementation((url, payload) =>
+      Promise.resolve({
+        data:
+          url.endsWith("/sam-selection")
+            ? {
+                points: [
+                  [200, 200],
+                  [400, 200],
+                  [400, 400],
+                  [200, 400],
+                ],
+              }
+            : {
+                ...savedRegion,
+                ...(payload.confirmed ? { id: "region-sam" } : {}),
+                ...payload,
+              },
+      }),
+    );
     axios.put.mockImplementation((url, payload) =>
       Promise.resolve({
         data: {
@@ -1226,6 +1247,38 @@ describe("project image upload", () => {
 
     await screen.findByRole("heading", { name: "Mark exterior regions" });
     const canvas = await screen.findByTestId("region-canvas");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use SAM selection" }),
+    );
+    fireEvent.click(canvas, { clientX: 100, clientY: 100 });
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(
+        `/api/projects/${project.id}/regions/sam-selection`,
+        { x: 200, y: 200 },
+      );
+    });
+    expect(screen.getByRole("button", { name: "Drag vertex 1" }))
+      .toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Drag vertex 1" }));
+    fireEvent.change(screen.getByLabelText("New region type"), {
+      target: { value: "door" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm suggested region" }),
+    );
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(
+        `/api/projects/${project.id}/regions`,
+        {
+          type: "door",
+          points: [[220, 220], [400, 200], [400, 400], [200, 400]],
+          confirmed: true,
+        },
+      );
+    });
+
+    axios.post.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Start new region" }));
     fireEvent.click(canvas, { clientX: 100, clientY: 100 });
     fireEvent.click(canvas, { clientX: 200, clientY: 100 });
     fireEvent.click(canvas, { clientX: 300, clientY: 200 });
@@ -1252,7 +1305,7 @@ describe("project image upload", () => {
     await waitFor(() => {
       expect(axios.put).toHaveBeenCalledWith(
         `/api/projects/${project.id}/regions/region-2`,
-        { points: [[220, 220], [400, 200], [400, 400]] },
+        { points: [[220, 220], [400, 200], [600, 400]] },
       );
     });
     fireEvent.change(screen.getByLabelText("Selected region type"), {
@@ -1277,6 +1330,45 @@ describe("project image upload", () => {
         `/api/projects/${project.id}/regions/region-2`,
       );
     });
+  });
+
+  it("hides SAM selection when the backend feature flag is disabled", async () => {
+    setSignedIn();
+    window.Image = class {
+      naturalWidth = 1600;
+      naturalHeight = 1200;
+
+      set src(_value) {
+        queueMicrotask(() => this.onload?.());
+      }
+    };
+    URL.createObjectURL = vi.fn(() => "blob:editor-house-disabled-sam");
+    URL.revokeObjectURL = vi.fn();
+    axios.get.mockImplementation((url) => {
+      if (url === "/api/auth/me") {
+        return Promise.resolve({ data: user });
+      }
+      if (url === `/api/projects/${project.id}`) {
+        return Promise.resolve({ data: project });
+      }
+      if (url === `/api/projects/${project.id}/image`) {
+        return Promise.resolve({ data: new Blob(["saved image"]) });
+      }
+      if (url === `/api/projects/${project.id}/regions`) {
+        return Promise.resolve({ data: [] });
+      }
+      if (url === `/api/projects/${project.id}/regions/sam-status`) {
+        return Promise.resolve({ data: { enabled: false } });
+      }
+      return Promise.resolve({ data: { status: "ok" } });
+    });
+
+    renderAt(`/projects/${project.id}/regions`);
+
+    await screen.findByRole("heading", { name: "Mark exterior regions" });
+    expect(
+      screen.queryByRole("button", { name: "Use SAM selection" }),
+    ).not.toBeInTheDocument();
   });
 
   it("warns before replacing an uploaded image", async () => {

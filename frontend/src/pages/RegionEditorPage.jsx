@@ -49,6 +49,10 @@ export default function RegionEditorPage() {
   const [newRegionType, setNewRegionType] = useState("main_wall");
   const [isDrawing, setIsDrawing] = useState(true);
   const [draftClosed, setDraftClosed] = useState(false);
+  const [samEnabled, setSamEnabled] = useState(false);
+  const [samSelectionMode, setSamSelectionMode] = useState(false);
+  const [samWorking, setSamWorking] = useState(false);
+  const [samDraft, setSamDraft] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -64,20 +68,30 @@ export default function RegionEditorPage() {
     setImageElement(null);
     setImageSize(null);
     setImageUrl("");
+    setSamEnabled(false);
     Promise.all([
       api.get(`/api/projects/${projectId}`),
       api.get(`/api/projects/${projectId}/regions`),
       api.get(`/api/projects/${projectId}/image`, { responseType: "blob" }),
+      api.get(`/api/projects/${projectId}/regions/sam-status`),
     ])
-      .then(([projectResponse, regionsResponse, imageResponse]) => {
+      .then(
+        ([
+          projectResponse,
+          regionsResponse,
+          imageResponse,
+          samStatusResponse,
+        ]) => {
         if (!active) {
           return;
         }
         setProject(projectResponse.data);
         setRegions(regionsResponse.data);
+        setSamEnabled(samStatusResponse.data.enabled === true);
         nextImageUrl = URL.createObjectURL(imageResponse.data);
         setImageUrl(nextImageUrl);
-      })
+        },
+      )
       .catch((error) => {
         if (active) {
           setLoadError(errorMessage(error, "Unable to load this project."));
@@ -169,20 +183,86 @@ export default function RegionEditorPage() {
     ]);
   }
 
+  function moveDraftPoint(pointIndex, event) {
+    const pointer = { x: event.target.x(), y: event.target.y() };
+    const imagePoint = displayToImagePoint(
+      pointer,
+      displaySize,
+      imageSize,
+    );
+    setDraftPoints((current) =>
+      current.map((point, index) =>
+        index === pointIndex ? imagePoint : point,
+      ),
+    );
+  }
+
+  async function requestSamSelection(event) {
+    const stage = event.target.getStage();
+    if (
+      (event.target !== stage &&
+        event.target.name?.() !== "house-image" &&
+        event.target.name?.() !== "region-overlay") ||
+      !imageSize ||
+      samWorking
+    ) {
+      return;
+    }
+    const imagePoint = displayToImagePoint(
+      stage.getPointerPosition(),
+      displaySize,
+      imageSize,
+    );
+    setActionError("");
+    setSamWorking(true);
+    try {
+      const { data } = await api.post(
+        `/api/projects/${projectId}/regions/sam-selection`,
+        imagePoint,
+      );
+      setDraftPoints(data.points.map(([x, y]) => ({ x, y })));
+      setDraftClosed(true);
+      setSamDraft(true);
+      setSelectedRegionId("");
+      setSamSelectionMode(false);
+      setIsDrawing(false);
+    } catch (error) {
+      setActionError(
+        errorMessage(error, "SAM could not select this region. Try another point or draw it manually."),
+      );
+    } finally {
+      setSamWorking(false);
+    }
+  }
+
+  function handleCanvasMouseDown(event) {
+    if (samSelectionMode) {
+      requestSamSelection(event);
+      return;
+    }
+    addDraftPoint(event);
+  }
+
   async function saveRegion() {
     setActionError("");
     try {
+      const regionData = {
+        type: newRegionType,
+        points: draftPoints.map(({ x, y }) => [x, y]),
+      };
+      if (samDraft) {
+        regionData.confirmed = true;
+      }
       const { data } = await api.post(
         `/api/projects/${projectId}/regions`,
-        {
-          type: newRegionType,
-          points: draftPoints.map(({ x, y }) => [x, y]),
-        },
+        regionData,
       );
       setRegions((current) => [...current, data]);
       setSelectedRegionId(data.id);
       setDraftPoints([]);
       setDraftClosed(false);
+      setSamDraft(false);
+      setSamSelectionMode(false);
       setIsDrawing(false);
     } catch (error) {
       setActionError(errorMessage(error, "Unable to save this region."));
@@ -322,7 +402,7 @@ export default function RegionEditorPage() {
                   <Stage
                     width={stageWidth}
                     height={stageHeight}
-                    onMouseDown={addDraftPoint}
+                    onMouseDown={handleCanvasMouseDown}
                   >
                     <Layer>
                       <CanvasImage
@@ -334,6 +414,7 @@ export default function RegionEditorPage() {
                       {regions.map((region) => (
                         <Line
                           key={region.id}
+                          name="region-overlay"
                           points={toCanvasPoints(region.points)}
                           closed
                           fill={regionColor(region.type)}
@@ -378,6 +459,30 @@ export default function RegionEditorPage() {
                           dash={[8, 5]}
                         />
                       )}
+                      {samDraft &&
+                        draftPoints.map((point, pointIndex) => {
+                          const displayPoint = imageToDisplayPoint(
+                            point,
+                            displaySize,
+                            imageSize,
+                          );
+                          return (
+                            <Circle
+                              key={`sam-draft-${pointIndex}`}
+                              x={displayPoint.x}
+                              y={displayPoint.y}
+                              radius={7}
+                              fill="white"
+                              stroke={regionColor(newRegionType)}
+                              strokeWidth={3}
+                              draggable
+                              pointIndex={pointIndex}
+                              onDragEnd={(event) =>
+                                moveDraftPoint(pointIndex, event)
+                              }
+                            />
+                          );
+                        })}
                     </Layer>
                   </Stage>
                 ) : (
@@ -388,12 +493,38 @@ export default function RegionEditorPage() {
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
+                {samEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const canceling = samSelectionMode;
+                      setSamSelectionMode(!canceling);
+                      setIsDrawing(canceling);
+                      setActionError("");
+                    }}
+                    disabled={samWorking || draftPoints.length > 0}
+                    className="rounded-lg border border-emerald-800 px-3.5 py-2.5 text-sm font-medium text-emerald-900 disabled:opacity-50"
+                  >
+                    {samWorking
+                      ? "Selecting region…"
+                      : samSelectionMode
+                        ? "Cancel SAM selection"
+                        : "Use SAM selection"}
+                  </button>
+                )}
+                {samSelectionMode && (
+                  <p role="status" className="text-sm text-slate-600">
+                    Click a region in the photo to create an editable mask.
+                  </p>
+                )}
                 {!isDrawing && (
                   <button
                     type="button"
                     onClick={() => {
                       setDraftPoints([]);
                       setDraftClosed(false);
+                      setSamDraft(false);
+                      setSamSelectionMode(false);
                       setIsDrawing(true);
                     }}
                     className="rounded-lg bg-emerald-950 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900"
@@ -442,7 +573,7 @@ export default function RegionEditorPage() {
                       onClick={saveRegion}
                       className="rounded-lg bg-emerald-950 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900"
                     >
-                      Save region
+                      {samDraft ? "Confirm suggested region" : "Save region"}
                     </button>
                   </>
                 )}
