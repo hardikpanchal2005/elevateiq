@@ -26,7 +26,7 @@ def _register(client, email: str) -> None:
 def _create_project(client, name: str):
     return client.post(
         "/api/projects",
-        json={"name": name, "original_path": "placeholder.png"},
+        json={"name": name},
         headers={"Origin": _ORIGIN},
     )
 
@@ -214,6 +214,7 @@ def test_upload_and_download_require_login(client):
         client.post(
             f"/api/projects/{project_id}/image",
             files={"file": ("house.png", _image_bytes(), "image/png")},
+            headers={"Origin": _ORIGIN},
         ).status_code
         == 401
     )
@@ -237,3 +238,18 @@ def test_other_user_cannot_upload_or_download_project_image(
     assert upload.status_code == 404
     assert download.status_code == 404
     assert list(storage_root.iterdir()) == []
+
+
+def test_image_upload_is_rate_limited(client, image_project):
+    project, _ = image_project
+    statuses = [
+        client.post(
+            f"/api/projects/{project['id']}/image",
+            files={"file": ("invalid.png", b"not an image", "image/png")},
+            headers={"Origin": _ORIGIN},
+        ).status_code
+        for _ in range(11)
+    ]
+
+    assert statuses[:10] == [422] * 10
+    assert statuses[10] == 429

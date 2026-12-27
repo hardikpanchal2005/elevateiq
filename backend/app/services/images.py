@@ -125,7 +125,12 @@ def save_project_image(
     storage_root = Path(projects.STORAGE_ROOT).resolve()
     storage_root.mkdir(parents=True, exist_ok=True)
     target_path = storage_root / f"{uuid4()}{processed.extension}"
-    previous_path = projects.resolve_stored_path(project.original_path)
+    previous_path = (
+        projects.resolve_stored_path(project.original_path)
+        if project.original_path
+        else None
+    )
+    previous_path_is_shared = projects.has_shared_project_image(db, project)
 
     try:
         with target_path.open("xb") as stored_file:
@@ -148,12 +153,19 @@ def save_project_image(
     from backend.app.services.previews import invalidate_project_previews
 
     invalidate_project_previews(project.id)
-    if previous_path != target_path and previous_path.exists():
+    if (
+        previous_path is not None
+        and not previous_path_is_shared
+        and previous_path != target_path
+        and previous_path.exists()
+    ):
         previous_path.unlink()
     return processed
 
 
-def get_project_image_path(project: Project) -> Path | None:
+def get_project_image_path(db: Session, project: Project) -> Path | None:
+    if projects.has_shared_project_image(db, project):
+        return None
     try:
         image_path = projects.resolve_stored_path(project.original_path)
     except projects.InvalidStoredPathError:

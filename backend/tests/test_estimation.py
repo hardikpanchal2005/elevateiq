@@ -44,7 +44,7 @@ def _register(client, email="owner@example.com"):
 def _project(client):
     response = client.post(
         "/api/projects",
-        json={"name": "Exterior", "original_path": "placeholder.png"},
+        json={"name": "Exterior"},
         headers={"Origin": _ORIGIN},
     )
     assert response.status_code == 201

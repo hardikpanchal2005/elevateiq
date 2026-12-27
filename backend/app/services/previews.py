@@ -222,8 +222,8 @@ def _assignments_with_masks(
     return result
 
 
-def _load_source_image(project: Project) -> tuple[Path, np.ndarray]:
-    image_path = images.get_project_image_path(project)
+def _load_source_image(db: Session, project: Project) -> tuple[Path, np.ndarray]:
+    image_path = images.get_project_image_path(db, project)
     if image_path is None:
         raise ProjectImageMissingError("Project image not found.")
     source = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
@@ -342,7 +342,7 @@ def _cached_ai_preview(path: Path) -> bytes | None:
 def generate_ai_preview(
     db: Session, project: Project, version: DesignVersion, user_id: UUID
 ) -> Path:
-    image_path, source = _load_source_image(project)
+    image_path, source = _load_source_image(db, project)
     assignments = _assignments_with_masks(
         db, project, version, source.shape[:2]
     )
@@ -433,7 +433,7 @@ def generate_selected_preview(
 def generate_preview(
     db: Session, project: Project, version: DesignVersion
 ) -> Path:
-    _, source = _load_source_image(project)
+    _, source = _load_source_image(db, project)
     image = source.copy()
     assignments = _assignments_with_masks(
         db, project, version, source.shape[:2]

@@ -89,7 +89,7 @@ def generate_design_report(
     ):
         raise MissingReportPreviewError
 
-    original_path = images.get_project_image_path(project)
+    original_path = images.get_project_image_path(db, project)
     if original_path is None or original_path.is_symlink():
         raise MissingReportImageError
 

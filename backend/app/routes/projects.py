@@ -74,23 +74,14 @@ def get_projects(db: DbSession, user: AuthenticatedUser) -> list[Project]:
     response_model=ProjectResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit("20/minute")
 def post_project(
+    request: Request,
     project_data: ProjectCreate,
     db: DbSession,
     user: AuthenticatedUser,
 ) -> Project:
-    try:
-        return create_project(
-            db,
-            user.id,
-            project_data.name,
-            project_data.original_path,
-        )
-    except InvalidStoredPathError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
+    return create_project(db, user.id, project_data.name)
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
@@ -139,7 +130,9 @@ def remove_project(
     "/{project_id}/image",
     response_model=ProjectImageResponse,
 )
+@limiter.limit("10/minute")
 async def upload_project_image(
+    request: Request,
     project_id: UUID,
     db: DbSession,
     user: AuthenticatedUser,
@@ -183,7 +176,7 @@ def get_project_image(
     user: AuthenticatedUser,
 ) -> FileResponse:
     project = owned_project_or_404(db, project_id, user.id)
-    image_path = get_project_image_path(project)
+    image_path = get_project_image_path(db, project)
     if image_path is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -241,7 +234,7 @@ def post_sam_selection(
         )
     try:
         points = sam_service.suggest_region_polygon(
-            project, selection.x, selection.y
+            db, project, selection.x, selection.y
         )
     except sam_service.SAMImageMissingError as exc:
         raise HTTPException(
@@ -266,7 +259,9 @@ def post_sam_selection(
     response_model=RegionResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit("30/minute")
 def post_project_region(
+    request: Request,
     project_id: UUID,
     region_data: RegionCreate,
     db: DbSession,
@@ -302,7 +297,9 @@ def post_project_region(
     "/{project_id}/regions/{region_id}",
     response_model=RegionResponse,
 )
+@limiter.limit("30/minute")
 def put_project_region(
+    request: Request,
     project_id: UUID,
     region_id: UUID,
     region_data: RegionUpdate,
@@ -346,7 +343,9 @@ def put_project_region(
     "/{project_id}/regions/{region_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
+@limiter.limit("30/minute")
 def remove_project_region(
+    request: Request,
     project_id: UUID,
     region_id: UUID,
     db: DbSession,

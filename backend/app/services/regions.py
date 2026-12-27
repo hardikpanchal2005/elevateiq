@@ -81,8 +81,8 @@ def get_region(db: Session, project_id: UUID, region_id: UUID) -> Region | None:
     )
 
 
-def _image_dimensions(project: Project) -> tuple[int, int]:
-    image_path = images.get_project_image_path(project)
+def _image_dimensions(db: Session, project: Project) -> tuple[int, int]:
+    image_path = images.get_project_image_path(db, project)
     if image_path is None:
         raise ProjectImageMissingError("Project image not found.")
     image = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
@@ -136,7 +136,7 @@ def _commit_with_masks(
     db: Session, project: Project, regions: list[Region]
 ) -> None:
     project_id = project.id
-    width, height = _image_dimensions(project)
+    width, height = _image_dimensions(db, project)
     mask_contents = _build_masks(regions, width, height)
     mask_directory = _mask_directory(project_id)
     staged: dict[Path, Path] = {}
@@ -177,7 +177,7 @@ def create_region(
     points: list[tuple[int, int]],
     confirmed: bool,
 ) -> Region:
-    width, height = _image_dimensions(project)
+    width, height = _image_dimensions(db, project)
     _validate_points(points, width, height)
     region = Region(
         project_id=project.id,
@@ -221,7 +221,7 @@ def update_region(
         raise InvalidRegionError(
             "A region with a railing assignment must remain a railing."
         )
-    width, height = _image_dimensions(project)
+    width, height = _image_dimensions(db, project)
     _validate_points(next_points, width, height)
     region.region_type = next_type
     region.points = [list(point) for point in next_points]

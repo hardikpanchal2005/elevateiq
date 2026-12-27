@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 
 ProjectName = Annotated[
@@ -12,8 +12,9 @@ ProjectName = Annotated[
 
 
 class ProjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: ProjectName
-    original_path: str = Field(min_length=1, max_length=2048)
 
 
 class ProjectUpdate(BaseModel):
@@ -24,6 +25,5 @@ class ProjectResponse(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
     name: str
-    original_path: str
     status: str
     created_at: datetime

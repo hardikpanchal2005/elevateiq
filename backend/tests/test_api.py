@@ -27,9 +27,28 @@ def test_api_responses_include_security_headers(client):
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "no-referrer"
-    assert response.headers["content-security-policy"] == (
-        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    assert "strict-transport-security" not in response.headers
+    assert response.headers["permissions-policy"] == (
+        "camera=(), microphone=(), geolocation=()"
     )
+    assert response.headers["content-security-policy"] == (
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
+        "form-action 'none'"
+    )
+
+
+def test_hsts_is_enabled_only_in_production(monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", "test-only-secret-key-with-at-least-32-chars")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    get_settings.cache_clear()
+    try:
+        with TestClient(app) as production_client:
+            response = production_client.get("/api/health")
+        assert response.headers["strict-transport-security"] == (
+            "max-age=31536000; includeSubDomains"
+        )
+    finally:
+        get_settings.cache_clear()
 
 
 def test_settings_load_from_env_file(tmp_path, monkeypatch):

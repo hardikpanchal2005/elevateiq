@@ -8,13 +8,6 @@ function getErrorMessage(error, fallback) {
   return typeof detail === "string" ? detail : error.message || fallback;
 }
 
-function newOriginalPath() {
-  const id =
-    globalThis.crypto?.randomUUID?.() ??
-    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return `projects/${id}/original.jpg`;
-}
-
 export default function DashboardPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -54,7 +47,6 @@ export default function DashboardPage() {
     try {
       const { data } = await api.post("/api/projects", {
         name: projectName.trim(),
-        original_path: newOriginalPath(),
       });
       setProjects((current) => [data, ...current]);
       setProjectName("");

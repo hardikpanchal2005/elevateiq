@@ -73,7 +73,6 @@ const project = {
   id: "project-1",
   user_id: user.id,
   name: "Cedar house",
-  original_path: "projects/cedar/original.jpg",
   status: "draft",
   created_at: "2026-01-01T12:00:00Z",
 };
@@ -274,7 +273,6 @@ describe("project dashboard", () => {
       ...project,
       id: "project-2",
       name: "Garage refresh",
-      original_path: "projects/project-2/original.jpg",
     };
     const renamedProject = { ...createdProject, name: "Garage redo" };
     axios.post.mockResolvedValueOnce({ data: createdProject });
@@ -291,10 +289,7 @@ describe("project dashboard", () => {
     expect(await screen.findByRole("heading", { name: "Garage refresh" })).toBeInTheDocument();
     expect(axios.post).toHaveBeenCalledWith(
       "/api/projects",
-      expect.objectContaining({
-        name: "Garage refresh",
-        original_path: expect.stringMatching(/^projects\//),
-      }),
+      { name: "Garage refresh" },
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Rename Garage refresh" }));

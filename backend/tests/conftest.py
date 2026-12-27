@@ -43,7 +43,11 @@ def client(monkeypatch, request):
     app.dependency_overrides[get_db] = override_get_db
     monkeypatch.setattr(database, "engine", test_engine)
     host = f"192.0.2.{next(_client_hosts)}"
-    with TestClient(app, client=(host, 50000)) as test_client:
+    with TestClient(
+        app,
+        client=(host, 50000),
+        headers={"Origin": _VITE_ORIGIN},
+    ) as test_client:
         yield test_client
     app.dependency_overrides.clear()
     get_settings.cache_clear()

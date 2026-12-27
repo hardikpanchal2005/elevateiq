@@ -39,7 +39,7 @@ def _upload_image(client, project_id: str) -> None:
 def _create_project(client, name: str = "Exterior") -> dict:
     response = client.post(
         "/api/projects",
-        json={"name": name, "original_path": "placeholder.png"},
+        json={"name": name},
         headers={"Origin": _ORIGIN},
     )
     assert response.status_code == 201
@@ -151,7 +151,12 @@ def test_sam_selection_endpoint_is_rate_limited(client, tmp_path, monkeypatch):
     monkeypatch.setattr(
         sam_service,
         "suggest_region_polygon",
-        lambda project, x, y: [[10, 10], [20, 10], [20, 20], [10, 20]],
+        lambda db, project, x, y: [
+            [10, 10],
+            [20, 10],
+            [20, 20],
+            [10, 20],
+        ],
     )
     url = f"/api/projects/{project['id']}/regions/sam-selection"
 

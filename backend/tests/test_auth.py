@@ -94,6 +94,7 @@ def test_register_rejects_short_password(client):
     )
 
     assert response.status_code == 422
+    assert "input" not in response.json()["detail"][0]
 
 
 def test_login_returns_same_error_for_unknown_email_and_wrong_password(client):
@@ -155,6 +156,17 @@ def test_state_changing_request_rejects_untrusted_origin(client):
     assert response.status_code == 403
 
 
+def test_state_changing_request_requires_origin(client):
+    client.headers.pop("Origin", None)
+    response = client.post(
+        "/api/auth/register",
+        json={"email": "owner@example.com", "password": "secure-password"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Untrusted Origin"}
+
+
 @pytest.mark.parametrize("client", [{"origin": "https://frontend.example"}], indirect=True)
 def test_state_changing_request_allows_configured_vite_origin(client):
     response = client.post(
@@ -187,4 +199,19 @@ def test_auth_endpoints_are_rate_limited(client, path):
     ]
 
     assert all(status != 429 for status in statuses[:5])
+    assert statuses[5] == 429
+
+
+def test_preview_generation_is_rate_limited(client):
+    _register(client)
+    project_id = "00000000-0000-0000-0000-000000000000"
+    design_id = "00000000-0000-0000-0000-000000000000"
+    url = f"/api/projects/{project_id}/designs/{design_id}/preview"
+
+    statuses = [
+        client.post(url, headers={"Origin": _VITE_ORIGIN}).status_code
+        for _ in range(6)
+    ]
+
+    assert statuses[:5] == [404] * 5
     assert statuses[5] == 429

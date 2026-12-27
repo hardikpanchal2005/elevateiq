@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -9,7 +9,7 @@ from backend.app.core.database import get_db
 from backend.app.models.design_version import DesignVersion
 from backend.app.models.project import Project
 from backend.app.models.user import User
-from backend.app.routes.auth import current_user
+from backend.app.routes.auth import current_user, limiter
 from backend.app.schemas.estimation import EstimateRequest, EstimateResponse
 from backend.app.schemas.image import PreviewRequest
 from backend.app.services import designs as design_service
@@ -48,7 +48,9 @@ def _design_or_404(
 
 
 @router.post("/{design_id}/estimate", response_model=EstimateResponse)
+@limiter.limit("30/minute")
 def post_design_estimate(
+    request: Request,
     project_id: UUID,
     design_id: UUID,
     estimate_data: EstimateRequest,
@@ -69,7 +71,9 @@ def post_design_estimate(
 
 
 @router.post("/{design_id}/preview")
+@limiter.limit("5/minute")
 def post_design_preview(
+    request: Request,
     project_id: UUID,
     design_id: UUID,
     db: DbSession,
@@ -152,7 +156,9 @@ def get_design_preview(
 
 
 @router.get("/{design_id}/report")
+@limiter.limit("10/minute")
 def get_design_report(
+    request: Request,
     project_id: UUID,
     design_id: UUID,
     db: DbSession,

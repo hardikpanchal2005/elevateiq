@@ -26,7 +26,9 @@ def resolve_stored_path(original_path: str) -> Path:
         if target == storage_root:
             raise InvalidStoredPathError
         if target.is_symlink():
-            return target
+            raise InvalidStoredPathError(
+                "Stored project files must not be symbolic links."
+            )
         if target.is_dir():
             raise InvalidStoredPathError(
                 "The stored project path must refer to a file."
@@ -61,17 +63,31 @@ def get_project(db: Session, project_id: UUID, user_id: UUID) -> Project | None:
     )
 
 
+def has_shared_project_image(db: Session, project: Project) -> bool:
+    if not project.original_path:
+        return False
+    return (
+        db.scalar(
+            select(Project.id)
+            .where(
+                Project.original_path == project.original_path,
+                Project.id != project.id,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def create_project(
     db: Session,
     user_id: UUID,
     name: str,
-    original_path: str,
 ) -> Project:
-    stored_path = resolve_stored_path(original_path)
     project = Project(
         user_id=user_id,
         name=name,
-        original_path=str(stored_path),
+        original_path="",
     )
     db.add(project)
     db.commit()
@@ -87,16 +103,21 @@ def update_project(db: Session, project: Project, name: str) -> Project:
 
 
 def delete_project(db: Session, project: Project) -> None:
-    stored_path = resolve_stored_path(project.original_path)
-    if stored_path.is_dir():
-        raise InvalidStoredPathError(
-            "The stored project path must refer to a file."
-        )
+    stored_path = (
+        resolve_stored_path(project.original_path)
+        if project.original_path
+        else None
+    )
+    shared_path = has_shared_project_image(db, project)
     from backend.app.services import regions
 
     regions.clear_project_regions(db, project.id)
     regions.delete_project_masks(project.id)
-    if stored_path.exists() or stored_path.is_symlink():
+    if (
+        stored_path is not None
+        and not shared_path
+        and stored_path.exists()
+    ):
         stored_path.unlink()
     from backend.app.services import designs
 

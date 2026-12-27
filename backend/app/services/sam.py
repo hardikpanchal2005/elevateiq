@@ -5,6 +5,7 @@ from threading import Lock
 import cv2
 import numpy as np
 from PIL import Image
+from sqlalchemy.orm import Session
 
 from backend.app.models.project import Project
 from backend.app.services.images import get_project_image_path
@@ -88,9 +89,9 @@ def _simplify_mask(mask: np.ndarray) -> list[list[int]]:
 
 
 def suggest_region_polygon(
-    project: Project, x: int, y: int
+    db: Session, project: Project, x: int, y: int
 ) -> list[list[int]]:
-    image_path: Path | None = get_project_image_path(project)
+    image_path: Path | None = get_project_image_path(db, project)
     if image_path is None:
         raise SAMImageMissingError("Project image not found.")
     with Image.open(image_path) as source:
