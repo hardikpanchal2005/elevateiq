@@ -82,6 +82,8 @@ export default function EstimatePage() {
   const [assumeDoorWidth, setAssumeDoorWidth] = useState(false);
   const [imageSize, setImageSize] = useState(null);
   const [imageError, setImageError] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [downloadingReport, setDownloadingReport] = useState(false);
   const [drawingReference, setDrawingReference] = useState(false);
   const [referenceLine, setReferenceLine] = useState([]);
   const [referenceRealFeet, setReferenceRealFeet] = useState("");
@@ -94,8 +96,10 @@ export default function EstimatePage() {
     setLoading(true);
     setLoadError("");
     setEstimateError("");
+    setReportError("");
     setEstimate(null);
     setWorking(false);
+    setDownloadingReport(false);
     setProject(null);
     setRegions([]);
     setDesign(null);
@@ -359,6 +363,7 @@ export default function EstimatePage() {
     event.preventDefault();
     setEstimate(null);
     setEstimateError("");
+    setReportError("");
     const result = validateAndBuildRequest();
     if (result.error) {
       setEstimateError(result.error);
@@ -377,6 +382,45 @@ export default function EstimatePage() {
       );
     } finally {
       setWorking(false);
+    }
+  }
+
+  async function downloadReport() {
+    setDownloadingReport(true);
+    setReportError("");
+    try {
+      const { data } = await api.get(
+        `/api/projects/${projectId}/designs/${designId}/report`,
+        { responseType: "blob" },
+      );
+      const downloadUrl = URL.createObjectURL(data);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = "elevateiq-report.pdf";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+    } catch (error) {
+      let message = getErrorMessage(
+        error,
+        "Unable to download the PDF report.",
+      );
+      if (error.response?.data instanceof Blob) {
+        try {
+          const response = JSON.parse(await error.response.data.text());
+          if (typeof response.detail === "string") {
+            message = response.detail;
+          }
+        } catch (parseError) {
+          if (!(parseError instanceof SyntaxError)) {
+            message = getErrorMessage(parseError, message);
+          }
+        }
+      }
+      setReportError(message);
+    } finally {
+      setDownloadingReport(false);
     }
   }
 
@@ -806,6 +850,23 @@ export default function EstimatePage() {
                   <h2 className="text-lg font-semibold text-slate-950">
                     Detailed estimate
                   </h2>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={downloadReport}
+                      disabled={downloadingReport}
+                      className="rounded-lg bg-emerald-950 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {downloadingReport
+                        ? "Preparing report…"
+                        : "Download PDF report"}
+                    </button>
+                    {reportError && (
+                      <p role="alert" className="text-sm text-rose-800">
+                        {reportError}
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table

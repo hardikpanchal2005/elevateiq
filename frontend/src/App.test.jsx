@@ -835,6 +835,25 @@ describe("project image upload", () => {
         .toBeInTheDocument();
       expect(screen.getByText(/3 ft door width assumption/i))
         .toBeInTheDocument();
+      const reportUrl =
+        `/api/projects/${project.id}/designs/${design.id}/report`;
+      URL.createObjectURL = vi.fn(() => "blob:estimate-report");
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        () => {},
+      );
+      axios.get.mockResolvedValue({
+        data: new Blob(["pdf"], { type: "application/pdf" }),
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Download PDF report" }),
+      );
+      await waitFor(() => {
+        expect(axios.get).toHaveBeenCalledWith(reportUrl, {
+          responseType: "blob",
+        });
+      });
+      expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
 
       fireEvent.click(screen.getByLabelText("Use reference for Main wall"));
       fireEvent.change(screen.getByLabelText("Width (ft)"), {

@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,7 @@ from backend.app.schemas.estimation import EstimateRequest, EstimateResponse
 from backend.app.services import designs as design_service
 from backend.app.services import estimation as estimation_service
 from backend.app.services import previews as preview_service
+from backend.app.services import reports as report_service
 from backend.app.services.projects import get_project
 
 router = APIRouter(prefix="/projects/{project_id}/designs", tags=["previews"])
@@ -121,3 +122,48 @@ def get_design_preview(
             detail="Design preview not found",
         )
     return FileResponse(preview_path, media_type="image/png")
+
+
+@router.get("/{design_id}/report")
+def get_design_report(
+    project_id: UUID,
+    design_id: UUID,
+    db: DbSession,
+    user: AuthenticatedUser,
+) -> Response:
+    project = _owned_project_or_404(db, project_id, user.id)
+    design = _design_or_404(db, project.id, design_id)
+    try:
+        content = report_service.generate_design_report(db, project, design)
+    except report_service.MissingReportPreviewError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Design preview not found. Generate a preview before downloading the report.",
+        ) from exc
+    except report_service.MissingReportImageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Original project image not found.",
+        ) from exc
+    except report_service.MissingReportMeasurementsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="PDF report could not be generated.",
+        ) from exc
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'attachment; filename="elevateiq-report.pdf"'
+        },
+    )

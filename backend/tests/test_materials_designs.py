@@ -4,12 +4,14 @@ from io import BytesIO
 import numpy as np
 from PIL import Image
 import pytest
+from reportlab.lib.styles import getSampleStyleSheet
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.app.core import database
 from backend.app.services import projects as project_service
 from backend.app.services.materials import seed_materials
+from backend.app.services.reports import _paragraph, _pdf_text
 
 
 _ORIGIN = "http://localhost:5173"
@@ -86,6 +88,14 @@ def _preview_url(project_id: str, design_id: str) -> str:
 def _decode_png(content: bytes) -> np.ndarray:
     with Image.open(BytesIO(content)) as image:
         return np.asarray(image.convert("RGB"))
+
+
+def test_report_escapes_text_and_uses_rupee_fallback():
+    assert _pdf_text("₹ <Exterior>") == "Rs. <Exterior>"
+    paragraph = _paragraph(
+        "₹ <Exterior> & Co.", getSampleStyleSheet()["BodyText"]
+    )
+    assert paragraph.text == "Rs. &lt;Exterior&gt; &amp; Co."
 
 
 def test_material_catalogue_is_seeded_idempotently_with_decimal_rates(client):
@@ -523,3 +533,89 @@ def test_preview_requires_project_ownership(client):
 
     assert client.post(preview_url).status_code == 404
     assert client.get(preview_url).status_code == 404
+
+
+def test_design_report_download_contains_both_images_and_requires_measurements(
+    client,
+):
+    _register(client)
+    project = _create_project(client)
+    wall = _create_region(client, project["id"], "main_wall")
+    version = _create_version(client, project["id"])
+    material = _material(
+        client.get("/api/materials").json(), "Exterior Paint - White"
+    )
+    assignments_url = (
+        f"/api/projects/{project['id']}/design-versions/"
+        f"{version['id']}/assignments"
+    )
+    assigned = client.post(
+        assignments_url,
+        json={"region_id": wall["id"], "material_id": material["id"]},
+        headers={"Origin": _ORIGIN},
+    )
+    assert assigned.status_code == 201
+
+    report_url = (
+        f"/api/projects/{project['id']}/designs/{version['id']}/report"
+    )
+    missing_preview = client.get(report_url)
+    assert missing_preview.status_code == 404
+    assert "preview" in missing_preview.json()["detail"].lower()
+
+    preview = client.post(
+        _preview_url(project["id"], version["id"]),
+        headers={"Origin": _ORIGIN},
+    )
+    assert preview.status_code == 200
+    missing_measurements = client.get(report_url)
+    assert missing_measurements.status_code == 422
+    assert "measurement" in missing_measurements.json()["detail"].lower()
+
+    estimate = client.post(
+        f"/api/projects/{project['id']}/designs/{version['id']}/estimate",
+        json={
+            "measurements": [
+                {
+                    "region_id": wall["id"],
+                    "width_ft": "20",
+                    "height_ft": "10",
+                }
+            ],
+            "assignment_overrides": [
+                {
+                    "region_id": wall["id"],
+                    "material_rate": "400",
+                    "labour_rate": "30",
+                    "wastage_percentage": "0",
+                }
+            ],
+        },
+        headers={"Origin": _ORIGIN},
+    )
+    assert estimate.status_code == 200
+
+    report = client.get(report_url)
+
+    assert report.status_code == 200
+    assert report.headers["content-type"] == "application/pdf"
+    assert 'attachment; filename="elevateiq-report.pdf"' in report.headers[
+        "content-disposition"
+    ]
+    assert report.content.startswith(b"%PDF")
+    assert report.content.count(b"/Subtype /Image") >= 1
+
+
+def test_design_report_requires_project_ownership(client):
+    _register(client)
+    project = _create_project(client)
+    version = _create_version(client, project["id"])
+    report_url = (
+        f"/api/projects/{project['id']}/designs/{version['id']}/report"
+    )
+    client.cookies.clear()
+    _register(client, "other@example.com")
+
+    response = client.get(report_url)
+
+    assert response.status_code == 404
