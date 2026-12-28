@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import os
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -92,8 +93,10 @@ def main() -> None:
     args = parser.parse_args()
 
     credentials = dotenv_values(BACKEND_DIR / ".env")
-    account_id = credentials.get("CF_ACCOUNT_ID")
-    api_token = credentials.get("CF_API_TOKEN")
+    account_id = os.environ.get("CF_ACCOUNT_ID") or credentials.get(
+        "CF_ACCOUNT_ID"
+    )
+    api_token = os.environ.get("CF_API_TOKEN") or credentials.get("CF_API_TOKEN")
     missing = [
         name
         for name, value in (
@@ -104,7 +107,8 @@ def main() -> None:
     ]
     if missing:
         raise SystemExit(
-            f"Missing required value(s) in backend/.env: {', '.join(missing)}"
+            f"Missing required value(s): {', '.join(missing)} "
+            "(set environment variables or backend/.env)"
         )
 
     output = request_redesign(args.image, account_id, api_token)

@@ -6,6 +6,7 @@
 **/__pycache__
 **/*.py[cod]
 **/.pytest_cache
+!backend/scripts/**
 **/.env
 **/.env.*
 !**/.env.example

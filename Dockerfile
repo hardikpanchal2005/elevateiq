@@ -17,6 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
 COPY backend/app ./backend/app
+COPY backend/scripts ./backend/scripts
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
 EXPOSE 10000
