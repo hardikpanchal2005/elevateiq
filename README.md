@@ -1,22 +1,94 @@
 # ElevateIQ
 
-ElevateIQ helps homeowners preview exterior redesigns: upload a house photo, mark regions, apply materials, estimate areas, quantities and costs, save projects, and download PDF reports.
+ElevateIQ is a zero-cost focused exterior redesign web app. A homeowner uploads a house photo, marks regions, assigns materials, previews the result, saves measurements and estimates, and downloads a PDF report.
 
-The planned stack and project rules are in [`.github/copilot-instructions.md`](.github/copilot-instructions.md); technology decisions are in [`documentation/decisions.md`](documentation/decisions.md).
+**Live application:** https://elevateiq-nnd0.onrender.com
 
-Backend environment variable names are listed in [`backend/.env.example`](backend/.env.example). Do not put real credentials in that file.
+## Features
 
-Set `SECRET_KEY` in `backend/.env` to a randomly generated value of at least 32 characters before starting the API. For example, generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Set `ENVIRONMENT=production` to enable secure authentication cookies, and configure `VITE_DEV_ORIGIN` to the frontend's development origin when it differs from the default.
+- User registration, login, logout, and authenticated project ownership
+- Project creation, renaming, deletion, and image upload
+- Manual polygon region editing with optional local SAM 2.1 Tiny assistance
+- Material catalogue and design versions with saved region assignments
+- OpenCV mask-based previews and optional Cloudflare FLUX.2 klein previews
+- Width/height, length, reference-based, and door-assumption measurements
+- Decimal area, quantity, wastage, labour, and cost estimates
+- PDF reports containing the source image, redesign preview, measurements, quantities, and costs
 
-## Run locally
+## Stack
 
-Start the API from the repository root:
+- Frontend: React 19, Vite, JavaScript, Tailwind CSS, react-konva
+- Backend: Python 3.12, FastAPI, SQLAlchemy, SQLite
+- Image/PDF: OpenCV, Pillow, ReportLab
+- AI: local SAM 2.1 Tiny for segmentation; Cloudflare FLUX.2 klein for optional image generation
+- Tests: pytest, Vitest, Testing Library, and Playwright
 
-```powershell
-.\backend\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --port 8000
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[React + react-konva] -->|HTTP/JSON and cookies| API[FastAPI]
+    API --> Auth[Auth and ownership]
+    API --> Services[Project, region, design and estimation services]
+    Services --> DB[(SQLite)]
+    Services --> Files[Image, mask and preview storage]
+    Services -->|Optional consent| FLUX[Cloudflare FLUX.2 klein]
+    Services -->|Optional local inference| SAM[SAM 2.1 Tiny]
+    Services --> PDF[ReportLab PDF]
 ```
 
-In another terminal, start the frontend:
+## Workflow
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant App as React app
+    participant API as FastAPI
+    participant Store as SQLite and storage
+
+    User->>App: Register or log in
+    App->>API: Authenticate
+    API-->>App: HttpOnly session cookie
+    User->>App: Create project and upload photo
+    App->>API: POST project and image
+    API->>Store: Save project and image
+    User->>App: Mark regions and assign materials
+    App->>API: Save regions and assignments
+    User->>App: Generate preview
+    App->>API: POST preview with optional AI consent
+    API->>Store: Save generated preview
+    User->>App: Enter measurements
+    App->>API: POST estimate
+    API-->>App: Quantities and INR costs
+    User->>App: Download PDF report
+    App->>API: GET report
+    API-->>User: PDF attachment
+```
+
+## Windows setup
+
+Run all repository-root commands below in PowerShell.
+
+```powershell
+python -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r backend\requirements.txt
+if (-not (Test-Path backend\.env)) { Copy-Item backend\.env.example backend\.env }
+```
+
+Set `SECRET_KEY` in `backend\.env` to a random value of at least 32 characters. Generate one with:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Start the backend and frontend in separate terminals from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --port 8000
+```
 
 ```powershell
 cd frontend
@@ -24,31 +96,71 @@ npm install
 npm run dev
 ```
 
-Open the URL printed by Vite (usually `http://localhost:5173`). The frontend proxies `/api` requests to `http://localhost:8000`.
+Open `http://localhost:5173`. API documentation is at `http://localhost:8000/docs`.
 
-Run frontend unit tests and a production build from `frontend/` with `npm test` and `npm run build`. To run the register-to-PDF browser test, install Chromium once with `npx playwright install chromium`, then run `npm run test:e2e` from `frontend/`.
+Optional SAM setup:
 
-## Deploy to Render for free
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements-sam.txt
+```
 
-Create a Render **Web Service** from this repository, select **Docker** as the runtime, and choose the **Free** instance type. Render will build the root [`Dockerfile`](./Dockerfile), which builds the frontend and runs FastAPI to serve both the API and the React app. The container listens on Render's `PORT`.
+Set `SAM_ENABLED=true` in `backend\.env`. SAM loads lazily on the first assisted selection and is **local only**: project photos are not sent to an external segmentation service.
 
-Configure these environment variables in the Render service settings:
+Optional Cloudflare preview setup requires `CF_ACCOUNT_ID` and `CF_API_TOKEN` only for a configured, explicitly consented, free-available account. A missing configuration or failed request falls back to the OpenCV preview.
 
-- `SECRET_KEY`: a unique, randomly generated value of at least 32 characters.
-- `ENVIRONMENT`: `production` (also the container default; this enables Secure auth cookies and HSTS).
-- `VITE_DEV_ORIGIN`: the service's exact public origin, such as `https://elevateiq.onrender.com`.
-- `SAM_ENABLED`: `false` (the container does not install SAM dependencies).
+## API
 
-Do not add `.env` files or credentials to the repository or Docker image. The Docker build installs only `backend/requirements.txt`; SAM packages are kept out.
+All endpoints are under `/api`. Mutating requests require a trusted origin and protected resources require an authenticated owner.
 
-Render's free web services use an ephemeral filesystem. The default SQLite database and uploaded project files are stored in the container and can be lost when the service restarts or redeploys. Durable storage requires a persistent disk or external database, which may incur a charge.
+| Area | Methods and paths |
+| --- | --- |
+| Health | `GET /api/health` |
+| Authentication | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` |
+| Materials | `GET /api/materials` |
+| Projects | `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/{project_id}` |
+| Project images | `POST /api/projects/{project_id}/image`, `GET /api/projects/{project_id}/image` |
+| Regions | `GET/POST /api/projects/{project_id}/regions`, `PUT/DELETE /api/projects/{project_id}/regions/{region_id}` |
+| SAM | `GET /api/projects/{project_id}/regions/sam-status`, `POST /api/projects/{project_id}/regions/sam-selection` |
+| Design versions | `GET/POST /api/projects/{project_id}/design-versions`, `GET/PUT/DELETE /api/projects/{project_id}/design-versions/{version_id}` |
+| Assignments | `GET/POST /api/projects/{project_id}/design-versions/{version_id}/assignments`, `GET/PUT/DELETE /api/projects/{project_id}/design-versions/{version_id}/assignments/{region_id}` |
+| Estimates | `POST /api/projects/{project_id}/designs/{design_id}/estimate` |
+| Previews | `POST/GET /api/projects/{project_id}/designs/{design_id}/preview` |
+| Reports | `GET /api/projects/{project_id}/designs/{design_id}/report` |
 
-The API seeds an idempotent material catalogue available from `GET /api/materials`. Authenticated project owners manage design versions at `/api/projects/{project_id}/design-versions`; each version supports region material assignments under `/{version_id}/assignments`. Assignment responses retain the catalogue details and rates from the time the material was assigned. Generate and retrieve a mask-based PNG renovation preview at `/api/projects/{project_id}/designs/{design_id}/preview` with `POST` and `GET`, respectively.
+## Estimation method
 
-The design workspace also offers an optional FLUX.2 klein AI preview. It is disabled by default and requires a separate, explicit consent before the project photo is sent to Cloudflare Workers AI. Configure `CF_ACCOUNT_ID` and `CF_API_TOKEN` in `backend/.env` only when Workers AI is available to your account at zero cost without a payment card; without these values, the app uses its OpenCV material preview. AI requests have a 30-second timeout and a per-user limit of three per day. Successful AI results are cached until the design or source image changes, resized to the original image dimensions, and applied only inside assigned region masks. The preview most recently generated in the selected mode is used by both the comparison view and PDF report.
+Measurements use width and height for area regions, exposed perimeter and height for pillars, or reference scaling for marked reference-based regions. Doors can use an explicit width/height or a 3 ft assumed width. A wall net area excludes overlapping window, door, balcony, pillar, parapet, and gate regions.
 
-Optional SAM 2.1 Tiny region assistance runs locally on the CPU; project photos are not sent to an external service. Install its isolated dependencies with `.\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements-sam.txt`, then set `SAM_ENABLED=true` in `backend/.env`. The model and processor load lazily on the first assisted selection; the first use downloads the public model weights. When enabled, click **Use SAM selection**, then click the photo. Review and adjust the simplified polygon, choose its region type, and confirm it. The selection endpoint is project-owner protected and rate-limited; when disabled, its UI control is hidden and manual drawing remains available.
+Quantities and costs use `Decimal` arithmetic:
 
-From the design workspace, choose **Estimate this design** to open the estimate screen. Estimate a design with `POST /api/projects/{project_id}/designs/{design_id}/estimate`. Supply per-region `width_ft` and `height_ft`, or `length_ft`; a reference-based measurement supplies `method: "reference_based"` and a matching `plane` for each selected region, alongside `reference.pixel_length` and `reference.real_feet`. Set `assume_door_width: true` to use a 3 ft width for doors without a measured width. Assignment overrides can edit `coverage`, `material_rate`, `labour_rate`, `wastage_percentage`, and `coats`; these settings and measurement methods are retained for later estimates. Areas and costs use Decimal arithmetic. Wall areas exclude overlapping openings and balcony, pillar, parapet, and gate regions once; pillar area uses exposed perimeter multiplied by height. Tile coverage is the area of one tile (4 sq ft for the seeded 2 x 2 ft tile), while its material rate is charged per purchased square foot.
+- Paint: `area x coats / coverage x (1 + wastage%)`
+- Tile: ceiling of `area / tile coverage x (1 + wastage%)`; the seeded 2 ft x 2 ft tile has 4 sq ft coverage, and tile material is charged per purchased square foot
+- Other area categories: area x `(1 + wastage%)`
+- Linear categories: length x `(1 + wastage%)`
+- Material cost: quantity multiplied by the material rate, except tile quantity is multiplied by tile coverage
+- Labour cost: area or length multiplied by the saved labour rate
 
-After saving measurements and generating a design preview, use the estimate screen's **Download PDF report** button or request `GET /api/projects/{project_id}/designs/{design_id}/report`. The report includes the original and redesigned images, measurement methods, material quantities, and a cost breakdown recalculated with the same estimator used by the app. Reports require project ownership, a saved preview, and measurements for assigned regions; INR amounts use `Rs.` in the PDF.
+Assignment-level coverage, material rate, labour rate, wastage, and coats can be overridden and are retained for later estimates.
+
+## AI use
+
+- SAM 2.1 Tiny runs locally on CPU only. It is disabled unless enabled and is not used for any cloud request.
+- Cloud image generation uses Cloudflare FLUX.2 klein only when account credentials are configured and the user explicitly consents.
+- Cloud requests have a 30-second timeout and a per-user limit of three per day. The generated image is cached, resized to the source dimensions, and applied only inside assigned region masks.
+- The app falls back to its OpenCV material preview when AI is unavailable, and the most recently selected preview mode is reused for reports.
+
+## Deployment and limitations
+
+The live service is https://elevateiq-nnd0.onrender.com. It is hosted on Render's free tier:
+
+- The service sleeps after inactivity and may take time to wake.
+- Render's free-tier filesystem is ephemeral. SQLite data, uploaded images, masks, and previews can reset on restart or redeploy.
+- SAM is not installed in the default Render container; enable it only in a deployment that provides the optional dependencies and CPU capacity.
+- Cloud AI remains optional and depends on an account having zero-cost FLUX availability.
+
+## Documentation
+
+- [Architecture and technology decisions](documentation/decisions.md)
+- [Security audit](documentation/security.md)
+- [Known limitations](documentation/limitations.md)
+- [Testing guide](documentation/testing.md)
